@@ -33,9 +33,13 @@ add_executable(TypeTide WIN32
     src/LaunchAtLogin.cpp
     src/UpdateChecker.cpp
     src/SelfTest.cpp
+    tests/PopupPlacementSelfTests.cpp
+    tests/ExplainSelfTests.cpp
     src/TypeTide.rc
     src/TypeTide.manifest
 )
+
+target_include_directories(TypeTide PRIVATE src tests)
 
 target_compile_definitions(TypeTide PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
