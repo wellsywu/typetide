@@ -195,6 +195,8 @@ void PopupWindow::setMode(PopupMode mode) {
 }
 
 bool PopupWindow::showSwitch() const {
+    // 解释失败（如跟随内置模型）时仍可回到译文，与 macOS 一致
+    if (mode_ == PopupMode::Explanation && !error_.empty()) return static_cast<bool>(onShowTranslation);
     if (!finished_ || translation_.empty() || !error_.empty()) return false;
     return mode_ == PopupMode::Translation ? static_cast<bool>(onExplain)
                                            : static_cast<bool>(onShowTranslation);
@@ -291,6 +293,8 @@ void PopupWindow::layoutAndResize() {
     if (!error_.empty() && onRetry) {
         rcCopy_ = rcReplace_ = RECT{};
         rcRetry_ = {width - padX - px(76), btnY, width - padX, btnY + btnH};
+        if (showSwitch())
+            rcSwitch_ = {rcRetry_.left - px(10) - px(96), btnY, rcRetry_.left - px(10), btnY + btnH};
     } else if (hasButtons) {
         rcRetry_ = {};
         int x = width - padX;
@@ -524,10 +528,10 @@ void PopupWindow::paint(HDC dc) {
         SetTextColor(dc, prominent ? ui::AccentText : th.text);
         DrawTextW(dc, label, -1, (RECT*)&r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     };
+    if (showSwitch())
+        drawButton(rcSwitch_, mode_ == PopupMode::Translation ? L"📖 Explain" : L"Translation",
+                   false, hover_ == Region::Switch);
     if (!translation_.empty() && error_.empty()) {
-        if (showSwitch())
-            drawButton(rcSwitch_, mode_ == PopupMode::Translation ? L"📖 Explain" : L"Translation",
-                       false, hover_ == Region::Switch);
         if (showListen())
             drawButton(rcListen_, speaking_ ? L"■ Stop" : L"🔊 Listen", false, hover_ == Region::Listen);
         drawButton(rcCopy_, copiedFlash_ ? L"Copied ✓" : L"Copy", false, hover_ == Region::Copy);
