@@ -83,7 +83,10 @@ std::string cacheKey(const TranslationRequest& req, const char* backend) {
     k += '|';
     k += lang::Code(req.target);
     k += '|';
-    k += lang::StyleCode(req.style);
+    // 解释与翻译分开缓存：同一段文字两种任务结果完全不同
+    k += req.task == TranslationTask::Explain
+        ? std::string("explain-") + lang::ExplainDetailCode(req.detail)
+        : std::string(lang::StyleCode(req.style));
     k += '|';
     k += util::Narrow(req.text);
     return k;
@@ -127,23 +130,7 @@ private:
 
 // ---------- 后端配置快照 ----------
 // 工作线程绝不直接读 Settings::shared()（主线程同时改设置会数据竞争），
-// 发起请求时在调用线程拍快照带走。
-
-struct BackendConfig {
-    TranslationBackend backend;
-    std::string ollamaHost;
-    int ollamaPort;
-    std::string ollamaModel;
-    std::string openAIBaseURL;
-    std::string openAIKey;
-    std::string openAIModel;
-
-    static BackendConfig snapshot() {
-        const Settings& s = Settings::shared();
-        return {s.backend, s.ollamaHost, s.ollamaPort, s.ollamaModel,
-                s.openAIBaseURL, s.openAIKey, s.openAIModel};
-    }
-};
+// 发起请求时在调用线程把 ModelProfile 拍好带走。
 
 // ---------- 活跃请求管理 ----------
 
@@ -183,7 +170,7 @@ std::wstring providerError(const http::Result& result) {
     return util::Widen(result.error);
 }
 
-StreamOutcome runOllama(const TranslationRequest& req, const BackendConfig& s, uint64_t id,
+StreamOutcome runOllama(const TranslationRequest& req, const ModelProfile& s, uint64_t id,
                         const DeltaFn& onDelta, const std::atomic<bool>& cancel) {
     StreamOutcome out;
 
@@ -194,8 +181,10 @@ StreamOutcome runOllama(const TranslationRequest& req, const BackendConfig& s, u
         options["top_k"] = 40;
 
         json::Object body;
-        body["model"] = s.ollamaModel;
-        body["prompt"] = PlainPrompt(req.text, req.target, req.source, req.style);
+        body["model"] = s.model;
+        body["prompt"] = req.task == TranslationTask::Explain
+            ? ExplainPlainPrompt(req.text, req.target, req.detail)
+            : PlainPrompt(req.text, req.target, req.source, req.style);
         body["stream"] = true;
         body["keep_alive"] = "10m";
         // 思考型模型（qwen3 系等）默认会先生成大段隐藏推理，翻译一句要几分钟；
@@ -242,7 +231,7 @@ StreamOutcome runOllama(const TranslationRequest& req, const BackendConfig& s, u
     return out;
 }
 
-StreamOutcome runOpenAI(const TranslationRequest& req, const BackendConfig& s, uint64_t id,
+StreamOutcome runOpenAI(const TranslationRequest& req, const ModelProfile& s, uint64_t id,
                         const DeltaFn& onDelta, const std::atomic<bool>& cancel) {
     StreamOutcome out;
 
@@ -252,7 +241,7 @@ StreamOutcome runOpenAI(const TranslationRequest& req, const BackendConfig& s, u
         out.error = L"Missing cloud API base URL";
         return out;
     }
-    if (s.openAIModel.empty()) {
+    if (s.model.empty()) {
         out.error = L"Missing cloud model name";
         return out;
     }
@@ -273,7 +262,9 @@ StreamOutcome runOpenAI(const TranslationRequest& req, const BackendConfig& s, u
     {
         json::Object sys;
         sys["role"] = "system";
-        sys["content"] = SystemPrompt(req.target, req.source, req.style);
+        sys["content"] = req.task == TranslationTask::Explain
+            ? ExplainSystemPrompt(req.target, req.detail, req.text)
+            : SystemPrompt(req.target, req.source, req.style);
         messages.push_back(json::Value(std::move(sys)));
         json::Object user;
         user["role"] = "user";
@@ -281,7 +272,7 @@ StreamOutcome runOpenAI(const TranslationRequest& req, const BackendConfig& s, u
         messages.push_back(json::Value(std::move(user)));
     }
     json::Object body;
-    body["model"] = s.openAIModel;
+    body["model"] = s.model;
     body["stream"] = true;
     body["messages"] = json::Value(std::move(messages));
 
@@ -455,8 +446,22 @@ uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
     uint64_t id = g_nextId.fetch_add(1);
     const auto start = std::chrono::steady_clock::now();
 
-    // 配置快照在调用线程（主线程）拍好带进工作线程
-    BackendConfig cfg = BackendConfig::snapshot();
+    // 配置快照在调用线程（主线程）拍好带进工作线程；解释走独立配置档
+    const bool explain = req.task == TranslationTask::Explain;
+    const char* eventName = explain ? "explanation" : "translation";  // 字面量，可安全带进工作线程
+    ModelProfile cfg;
+    if (explain) {
+        std::wstring error;
+        auto resolved = ResolveExplainProfile(Settings::shared(), &error);
+        if (!resolved) {
+            onDone(id, false, error);
+            diagnostics::Record(eventName, "failure", {}, {}, "configuration", -1, 0, (int)req.text.size());
+            return id;
+        }
+        cfg = *resolved;
+    } else {
+        cfg = TranslationProfile(Settings::shared());
+    }
 
     // 缓存命中：同步回调全文
     const char* provider = backendName(cfg.backend);
@@ -464,7 +469,7 @@ uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
     if (auto cached = Cache::shared().get(key)) {
         onDelta(id, *cached);
         onDone(id, true, L"");
-        diagnostics::Record("translation", "cacheHit",
+        diagnostics::Record(eventName, "cacheHit",
                             provider,
                             {}, {}, 0, 0, (int)req.text.size());
         return id;
@@ -476,7 +481,7 @@ uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
         g_active[id] = {cancel};
     }
 
-    std::thread([req, cfg, id, key, cancel, start,
+    std::thread([req, cfg, id, key, cancel, start, eventName,
                  onDelta = std::move(onDelta), onDone = std::move(onDone)] {
         std::optional<std::chrono::steady_clock::time_point> firstToken;
         DeltaFn trackedDelta = [&](uint64_t requestId, const std::wstring& delta) {
@@ -497,7 +502,7 @@ uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
             : -1;
         const char* backend = backendName(cfg.backend);
         if (cancelled) {
-            diagnostics::Record("translation", "cancelled", backend, {}, "cancelled",
+            diagnostics::Record(eventName, "cancelled", backend, {}, "cancelled",
                                 firstMs, totalMs, (int)req.text.size());
             return;  // 取消的请求不再回调
         }
@@ -505,13 +510,13 @@ uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
         if (out.ok && !cleaned.empty()) {
             Cache::shared().set(key, cleaned);
             onDone(id, true, L"");
-            diagnostics::Record("translation", "success", backend, {}, {},
+            diagnostics::Record(eventName, "success", backend, {}, {},
                                 firstMs, totalMs, (int)req.text.size());
         } else {
             const bool emptyResponse = out.ok && cleaned.empty();
             const std::wstring error = emptyResponse ? L"Empty translation" : out.error;
             onDone(id, false, error);
-            diagnostics::Record("translation", "failure", backend, {},
+            diagnostics::Record(eventName, "failure", backend, {},
                                 emptyResponse ? "emptyResponse" : "provider",
                                 firstMs, totalMs, (int)req.text.size());
         }
