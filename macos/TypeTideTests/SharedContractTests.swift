@@ -102,4 +102,85 @@ final class SharedContractTests: XCTestCase {
             XCTAssertEqual(chosen?.id, item.expected, item.name)
         }
     }
+
+    private struct ExplainContracts: Decodable {
+        struct PromptCase: Decodable {
+            let language: String
+            let detail: String
+            let text: String
+            let required: [String]
+            let forbidden: [String]
+        }
+        struct Settings: Decodable {
+            let backend: String
+            let ollamaModel: String
+            let openAIBaseURL: String
+            let openAIKey: String
+            let openAIModel: String
+        }
+        struct Profile: Decodable {
+            let backend: String
+            let model: String
+            let openAIBaseURL: String
+            let openAIKey: String
+        }
+        struct ProfileCase: Decodable {
+            let name: String
+            let translation: Settings
+            let explain: Settings
+            let expected: Profile?
+            let errorContains: String?
+        }
+        let explainPromptCases: [PromptCase]
+        let explainProfileCases: [ProfileCase]
+    }
+
+    private struct UnknownBackend: Error { let code: String }
+
+    private func translationBackend(_ code: String) throws -> TranslationBackend {
+        switch code {
+        case "builtin": return .builtIn
+        case "ollama": return .ollama
+        case "openai": return .openai
+        default: throw UnknownBackend(code: code)
+        }
+    }
+
+    func testSharedExplainContracts() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let root = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("contracts/translation-contracts.json"))
+        let contracts = try JSONDecoder().decode(ExplainContracts.self, from: data)
+
+        for item in contracts.explainPromptCases {
+            let language = try XCTUnwrap(Language(rawValue: item.language))
+            let detail = try XCTUnwrap(ExplainDetail(rawValue: item.detail))
+            let prompt = ExplainPrompt.system(language: language, detail: detail, text: item.text)
+            for marker in item.required { XCTAssertTrue(prompt.contains(marker), "\(marker) ∉ \(prompt)") }
+            for marker in item.forbidden { XCTAssertFalse(prompt.contains(marker), "\(marker) ∈ \(prompt)") }
+        }
+        for item in contracts.explainProfileCases {
+            let t = item.translation, e = item.explain
+            let translationChoice = try translationBackend(t.backend)
+            let explainChoice = try XCTUnwrap(ExplainBackend(rawValue: e.backend), item.name)
+            let translation = BackendSettings(backend: translationChoice,
+                                              ollamaModel: t.ollamaModel, openAIBaseURL: t.openAIBaseURL,
+                                              openAIKey: t.openAIKey, openAIModel: t.openAIModel)
+            let explain = ExplainSettings(backend: explainChoice,
+                                          ollamaModel: e.ollamaModel, openAIBaseURL: e.openAIBaseURL,
+                                          openAIKey: e.openAIKey, openAIModel: e.openAIModel)
+            do {
+                let profile = try ModelProfileResolver.explain(explain, translation: translation)
+                let expected = try XCTUnwrap(item.expected, "\(item.name): expected an error")
+                let expectedBackend = try translationBackend(expected.backend)
+                XCTAssertEqual(profile, ModelProfile(backend: expectedBackend,
+                                                     model: expected.model,
+                                                     openAIBaseURL: expected.openAIBaseURL,
+                                                     openAIKey: expected.openAIKey), item.name)
+            } catch let error as TranslationError {
+                let marker = try XCTUnwrap(item.errorContains, "\(item.name): unexpected \(error)")
+                XCTAssertTrue((error.errorDescription ?? "").contains(marker), item.name)
+            }
+        }
+    }
 }

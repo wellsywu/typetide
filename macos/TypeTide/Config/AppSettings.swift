@@ -133,11 +133,37 @@ enum RewriteStyle: String, CaseIterable, Identifiable {
     }
 }
 
+/// 名词解释用哪个后端：follow = 跟随翻译后端
+enum ExplainBackend: String, CaseIterable, Identifiable {
+    case follow
+    case ollama
+    case openai
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .follow: return "Same as translation"
+        case .ollama: return "Ollama"
+        case .openai: return "OpenAI-compatible"
+        }
+    }
+}
+
+/// 名词解释详略
+enum ExplainDetail: String, CaseIterable, Identifiable {
+    case concise
+    case detailed
+
+    var id: String { rawValue }
+    var displayName: String { self == .concise ? "Concise" : "Detailed" }
+}
+
 /// 全局设置。非 View 代码用静态访问；View 用 @AppStorage 直接绑定同名 key。
 enum AppSettings {
     static let defaultReadShortcut = KeyboardShortcutPreference(keyCode: 2, modifiers: [.option])
     static let defaultRewriteShortcut = KeyboardShortcutPreference(keyCode: 15, modifiers: [.option])
     static let defaultSpeakShortcut = KeyboardShortcutPreference(keyCode: 1, modifiers: [.option])
+    static let defaultExplainShortcut = KeyboardShortcutPreference(keyCode: 14, modifiers: [.option])  // ⌥E
 
     enum Keys {
         static let enabled = "isTypeTideEnabled"
@@ -175,6 +201,14 @@ enum AppSettings {
         static let speechVoices = "speechVoices"
         static let autoSpeakTranslation = "autoSpeakTranslation"
         static let hasCompletedFirstLaunch = "hasCompletedFirstLaunch"
+
+        // 名词解释（空字段 = 沿用翻译设置）
+        static let explainBackend = "explainBackend"
+        static let explainOllamaModel = "explainOllamaModel"
+        static let explainOpenAIBaseURL = "explainOpenAIBaseURL"
+        static let explainOpenAIModel = "explainOpenAIModel"
+        static let explainDetail = "explainDetail"
+        static let explainShortcut = "explainShortcut"
     }
 
     private static let d = UserDefaults.standard
@@ -290,6 +324,37 @@ enum AppSettings {
     static var autoSpeakTranslation: Bool {
         get { d.bool(forKey: Keys.autoSpeakTranslation) }   // 默认 false
         set { d.set(newValue, forKey: Keys.autoSpeakTranslation) }
+    }
+
+    // MARK: 名词解释
+    static var explainBackend: ExplainBackend {
+        get { ExplainBackend(rawValue: d.string(forKey: Keys.explainBackend) ?? "") ?? .follow }
+        set { d.set(newValue.rawValue, forKey: Keys.explainBackend) }
+    }
+    static var explainOllamaModel: String {
+        get { d.string(forKey: Keys.explainOllamaModel) ?? "" }
+        set { d.set(newValue, forKey: Keys.explainOllamaModel) }
+    }
+    static var explainOpenAIBaseURL: String {
+        get { d.string(forKey: Keys.explainOpenAIBaseURL) ?? "" }
+        set { d.set(newValue, forKey: Keys.explainOpenAIBaseURL) }
+    }
+    static var explainOpenAIModel: String {
+        get { d.string(forKey: Keys.explainOpenAIModel) ?? "" }
+        set { d.set(newValue, forKey: Keys.explainOpenAIModel) }
+    }
+    /// 解释专用 Key（Keychain 独立条目）；空 = 同 base URL 时沿用翻译 Key
+    static var explainOpenAIKey: String {
+        get { Credentials.explainAPIKey() }
+        set { Credentials.saveExplainAPIKey(newValue) }
+    }
+    static var explainDetail: ExplainDetail {
+        get { ExplainDetail(rawValue: d.string(forKey: Keys.explainDetail) ?? "") ?? .concise }
+        set { d.set(newValue.rawValue, forKey: Keys.explainDetail) }
+    }
+    static var explainShortcut: KeyboardShortcutPreference? {
+        get { shortcut(forKey: Keys.explainShortcut, defaultValue: defaultExplainShortcut) }  // ⌥E
+        set { saveShortcut(newValue, forKey: Keys.explainShortcut) }
     }
 
     /// 跳过列表兼容现有逗号分隔存储；匹配应用名、bundle id 或 .app 名称。
