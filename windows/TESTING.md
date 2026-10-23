@@ -33,8 +33,8 @@ build\TypeTide.exe --selftest
 - Fresh launch stays in first-run mode until **Test connection** succeeds and
   **Verify shortcuts** confirms at least one configured shortcut and every
   configured shortcut is registered.
-- Defaults are `Alt+D` (smart popup), `Alt+R` (smart replace) and `Alt+S`
-  (read selection aloud). Exercise all
+- Defaults are `Alt+D` (smart popup), `Alt+R` (smart replace), `Alt+S`
+  (read selection aloud) and `Alt+E` (explain selection). Exercise all
   six action choices: smart/native/foreign × popup/replace, plus at least one
   combination that includes the Windows key.
 - Assign the same combination to both shortcuts: the UI rejects it. Reserve a

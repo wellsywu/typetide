@@ -50,6 +50,8 @@ No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaul
 
 - **Read · translate** — select text anywhere → popup with the translation. Trigger by shortcut, a floating icon next to the selection, or auto-translate on select.
 - **Write · rewrite in place** — write in your native language, press the rewrite shortcut, and the input field is replaced with the translation. Replace immediately or preview first.
+- **Explain terms** — select a word or phrase and press `⌥E` / `Alt+E`, or click **Explain** in the translation popup, for a streamed explanation in your native language (definition, meaning in context, examples; concise or detailed). The explanation model is configured separately from translation — follow the translation backend, or pick Ollama or an OpenAI-compatible API (the built-in translation model can't explain).
+- **Draggable popup** — drag the popup by its header; it stays where you put it until it closes.
 - **Read aloud** — hear the translation with the popup’s **Listen** button, have it read automatically when it finishes, or press the read-aloud shortcut to hear any selected text (press again to stop). Uses the system’s offline voices (AVSpeechSynthesizer / SAPI), so text never leaves your device; pick a voice and speed per language in Settings.
 - **Works in every app** — uses the Accessibility API (macOS) / UI Automation (Windows) to read the selection, with a clipboard-copy fallback for Electron/web apps, so it works even where text APIs don’t. The original clipboard is always restored.
 - **Undo-safe replacement** — replacements are pasted, preserving each app’s native undo stack.
@@ -122,6 +124,7 @@ Shortcuts, their actions, triggers, styles, and languages are all configurable i
 | Translate selection (read) | <kbd>⌥</kbd><kbd>D</kbd> | <kbd>Alt</kbd><kbd>D</kbd> |
 | Rewrite & replace (write) | <kbd>⌥</kbd><kbd>R</kbd> | <kbd>Alt</kbd><kbd>R</kbd> |
 | Read selection aloud (press again to stop) | <kbd>⌥</kbd><kbd>S</kbd> | <kbd>Alt</kbd><kbd>S</kbd> |
+| Explain selected term | <kbd>⌥</kbd><kbd>E</kbd> | <kbd>Alt</kbd><kbd>E</kbd> |
 
 These are defaults, not requirements. Clear any shortcut in **Settings → Shortcuts**; if all are cleared, TypeTide warns that keyboard triggering is unavailable.
 

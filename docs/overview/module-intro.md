@@ -16,5 +16,6 @@
 | 弹窗 | `UI/PopupController.swift` + `TranslationPopupView.swift` | `src/PopupWindow.cpp` |
 | 设置 | `Config/AppSettings.swift` + `Views/SettingsView/*` | `src/Settings.*` + `src/SettingsWindow.cpp` |
 | 热键 | `Services/GlobalShortcutCenter.swift` | `src/App.cpp`（RegisterHotKey） |
+| 解释 | `Translation/ModelProfile.swift` + `ExplainPrompt.swift` | `src/Translator.cpp`（`ResolveExplainProfile` / `ExplainSystemPrompt`） |
 | 朗读 | `Speech/SpeechService.swift` → `SystemSpeechProvider` | `src/Speech.cpp` → `src/SapiSpeech.cpp` |
 | 诊断 | `Services/LocalDiagnostics.swift` | `src/LocalDiagnostics.cpp` |

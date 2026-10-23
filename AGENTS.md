@@ -10,6 +10,7 @@ Both do the same things:
 - **Read**: select text → shortcut / floating icon / auto → translation popup.
 - **Write**: type in native language → shortcut → translated & replaced in place.
 - **Speak**: popup Listen / auto-speak after translation / read-aloud shortcut (toggle) → offline system TTS.
+- **Explain**: select a term → ⌥E / Alt+E, or **Explain** in the translation popup → streamed explanation in the native language from a separately configured model (follow translation / Ollama / OpenAI-compatible; built-in TranslateGemma cannot explain). Popup is draggable by its header and keeps its position for its lifetime.
 
 ## Shared architecture
 
@@ -26,7 +27,7 @@ pair, per-shortcut direction (auto-detect or fixed), 4 rewrite styles.
 ## macOS (`macos/`)
 
 - `Core/` — `SelectionCapture` (AX `kAXSelectedText` + synthetic-⌘C fallback, restores clipboard), `TextReplacer` (synthetic paste, undo-safe), `TriggerController` (orchestrates read/write), `SelectionMonitor` (global mouse-up → AX selection), `PopupPositioner`, `Keyboard`, `Pasteboard`, `AccessibilityPermission`, `LaunchAtLogin`.
-- `Translation/` — `TranslationProvider` protocol; `LocalTranslationProvider` (MLX, faithful translation), `BuiltInModelManager` (pinned and verified downloads), `OllamaProvider`, `OpenAIProvider` (SSE); `TranslationService` (routing + cache + style); `TranslationCache`; `OllamaModelResolver` (auto-pick installed model).
+- `Translation/` — `TranslationProvider` protocol; `LocalTranslationProvider` (MLX, faithful translation), `BuiltInModelManager` (pinned and verified downloads), `OllamaProvider`, `OpenAIProvider` (SSE); `TranslationService` (routing + cache + style; `explain(text:in:detail:)`); `ModelProfile` + `ModelProfileResolver` (explain backend resolution — translation key reused only for the same base URL); `ExplainPrompt`; `TranslationCache`; `OllamaModelResolver` (auto-pick installed model).
 - `Speech/` — `SpeechService` (voice choice, state, diagnostics) → `SpeechProvider` protocol; `SystemSpeechProvider` (AVSpeechSynthesizer); `SpeechVoiceSelector` (pure, shared contract with Windows). Add cloud TTS as another provider.
 - `UI/` — `TranslationPopupView` + `PopupController`, `SelectionIconWindow`.
 - `Config/` — `AppSettings` (single source of truth, UserDefaults-backed), `LanguageConfig`.
@@ -57,7 +58,7 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 - `src/App.*` — orchestrator (TriggerController equivalent), owns the message-only window that receives hotkeys and worker notifications.
 - `src/SelectionCapture.*` — UI Automation TextPattern selection + synthetic Ctrl+C clipboard fallback (clipboard always restored); also returns the selection's screen rect for popup anchoring.
 - `src/TextReplacer.*` — synthetic Ctrl+V paste (undo-safe), clipboard restored after.
-- `src/Translator.*` — provider interface; Ollama NDJSON + OpenAI SSE streaming over WinHTTP; in-memory LRU cache. Ollama requests send `"think": false` (retry without on 400) — thinking models (qwen3 family) otherwise stall for minutes on hidden reasoning.
+- `src/Translator.*` — task-aware (`TranslationTask::Translate/Explain`) provider interface; `ModelProfile`, `ResolveExplainProfile`, `ExplainSystemPrompt`; Ollama NDJSON + OpenAI SSE streaming over WinHTTP; in-memory LRU cache. Ollama requests send `"think": false` (retry without on 400) — thinking models (qwen3 family) otherwise stall for minutes on hidden reasoning.
 - `src/OllamaModels.*` — `/api/tags` model list (settings dropdown) + auto-replace an uninstalled configured model at startup.
 - `src/Language.*` — 10 languages, prompts, detection (script ranges + Latin stopword scoring).
 - `src/PopupWindow.*` — streaming translation popup (Listen / Copy / Replace, Esc / click-outside dismiss).
@@ -69,6 +70,7 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 
 ### Conventions & gotchas
 
+- New self-tests live in `windows/tests/` (mirrors `src/`, linked into `--selftest`).
 - All UI on the main thread, and the main thread NEVER sleeps (a stalled message loop gets WH_*_LL hooks silently removed). Waiting work (clipboard-fallback capture, paste replace, HTTP) lives on worker threads posting `WM_APP_*` messages with heap payloads (receiver frees).
 - Workers must not read `Settings::shared()` — snapshot config on the main thread and pass it in (see `BackendConfig` in Translator.cpp, `FetchInstalledAsync`).
 - Paste replace uses clipboard delayed rendering (WM_RENDERFORMAT = "target consumed the paste"); settings saves are atomic (tmp+rename); crashes dump minidumps to `%APPDATA%\TypeTide\crashes`.
