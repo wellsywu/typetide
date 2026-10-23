@@ -2,6 +2,7 @@
 #include "BrandMark.h"
 #include "Clipboard.h"
 #include "Hooks.h"
+#include "PopupPlacement.h"
 #include "Util.h"
 #include "UITheme.h"
 #include <dwmapi.h>
@@ -62,6 +63,8 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     anchor_ = anchor;
     showReplace_ = showReplace;
     hover_ = Region::None;
+    dragging_ = false;
+    userMoved_ = false;
     dark_ = systemPrefersDark();
     highContrast_ = ui::highContrastEnabled();
 
@@ -104,6 +107,7 @@ void PopupWindow::close() {
     if (!hwnd_) return;
     KillTimer(hwnd_, kTideTimer);
     removeDismissMonitors();
+    dragging_ = false;  // DestroyWindow 会自动释放 capture
     HWND h = hwnd_;
     hwnd_ = nullptr;
     DestroyWindow(h);
@@ -284,24 +288,33 @@ void PopupWindow::layoutAndResize() {
         rcCopy_ = rcReplace_ = rcRetry_ = RECT{};
     }
 
-    // 定位：优先锚点下方，放不下改上方；夹在锚点所在显示器工作区内
-    HMONITOR mon = MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(mon, &mi);
-    const RECT& wa = mi.rcWork;
-
-    int x = anchor_.left;
-    int y;
-    if (!placedAbove_) {
+    // 定位：拖动过 → 保持当前位置（只夹回当前显示器工作区）；
+    // 否则优先锚点下方，放不下改上方；夹在锚点所在显示器工作区内
+    int x, y;
+    if (userMoved_) {
+        RECT wr{};
+        GetWindowRect(hwnd_, &wr);
+        MONITORINFO ci{sizeof(ci)};
+        GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &ci);
+        POINT p = popupplacement::ClampToWorkArea(wr.left, wr.top, width, height, ci.rcWork, px(8));
+        x = p.x;
+        y = p.y;
+    } else {
+        HMONITOR mon = MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(mon, &mi);
+        const RECT& wa = mi.rcWork;
+        x = anchor_.left;
         y = anchor_.bottom + px(8);
-        if (y + height > wa.bottom - px(8)) placedAbove_ = true;
+        if (!placedAbove_ && y + height > wa.bottom - px(8)) placedAbove_ = true;
+        if (placedAbove_) {
+            y = anchor_.top - px(8) - height;
+            if (y < wa.top + px(8)) y = wa.top + px(8);
+        }
+        POINT p = popupplacement::ClampToWorkArea(x, y, width, height, wa, px(8));
+        x = p.x;
+        y = p.y;
     }
-    if (placedAbove_) {
-        y = anchor_.top - px(8) - height;
-        if (y < wa.top + px(8)) y = wa.top + px(8);
-    }
-    x = std::max((int)wa.left + px(8), std::min(x, (int)wa.right - width - px(8)));
-    y = std::max((int)wa.top + px(8), std::min(y, (int)wa.bottom - height - px(8)));
 
     SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
 }
@@ -507,6 +520,11 @@ PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
     return Region::None;
 }
 
+bool PopupWindow::inDragArea(POINT pt) const {
+    const int headerH = MulDiv(36, (int)dpi_, 96);
+    return pt.y >= 0 && pt.y < headerH && hitTest(pt) == Region::None;
+}
+
 void PopupWindow::showLangMenu() {
     HMENU menu = CreatePopupMenu();
     for (size_t i = 0; i < std::size(lang::All); ++i) {
@@ -580,6 +598,15 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;
     case WM_MOUSEMOVE: {
+        if (dragging_) {
+            POINT c{};
+            GetCursorPos(&c);
+            SetWindowPos(hwnd_, nullptr, dragStartWindow_.x + c.x - dragStartCursor_.x,
+                         dragStartWindow_.y + c.y - dragStartCursor_.y, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            userMoved_ = true;
+            return 0;
+        }
         if (!trackingMouse_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             TrackMouseEvent(&tme);
@@ -589,7 +616,6 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         Region r = hitTest(pt);
         if (r != hover_) {
             hover_ = r;
-            SetCursor(LoadCursorW(nullptr, r == Region::None ? IDC_ARROW : IDC_HAND));
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
         return 0;
@@ -628,9 +654,37 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (onRetry) onRetry();
             return 0;
         default:
+            if (inDragArea(pt)) {
+                RECT wr{};
+                GetWindowRect(hwnd_, &wr);
+                GetCursorPos(&dragStartCursor_);
+                dragStartWindow_ = {wr.left, wr.top};
+                dragging_ = true;
+                SetCapture(hwnd_);
+            }
             return 0;
         }
     }
+    case WM_LBUTTONUP:
+        if (dragging_) {
+            dragging_ = false;
+            ReleaseCapture();
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        dragging_ = false;
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT pt{};
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd_, &pt);
+            LPCWSTR cursor = dragging_ || inDragArea(pt) ? IDC_SIZEALL
+                           : hitTest(pt) != Region::None ? IDC_HAND : IDC_ARROW;
+            SetCursor(LoadCursorW(nullptr, cursor));
+            return TRUE;
+        }
+        break;
     case WM_TIMER:
         if (wp == kCopiedTimer) {
             KillTimer(hwnd_, kCopiedTimer);

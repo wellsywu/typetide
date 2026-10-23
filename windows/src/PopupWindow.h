@@ -91,6 +91,12 @@ private:
     Region hover_ = Region::None;
     bool trackingMouse_ = false;
     bool menuOpen_ = false;
+    // 标题栏拖动：拖过一次后本弹窗不再按锚点重新定位
+    bool dragging_ = false;
+    bool userMoved_ = false;
+    POINT dragStartCursor_{};
+    POINT dragStartWindow_{};
+    bool inDragArea(POINT pt) const;
 
     RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{};
     HFONT fontHeader_ = nullptr, fontBody_ = nullptr, fontSmall_ = nullptr;
