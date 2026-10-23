@@ -1,6 +1,6 @@
 //
 //  main.cpp — 入口：单实例、COM/控件初始化、消息循环。
-//  `--selftest` / `--selftest-translate` 走内建自检（stdout 输出）。
+//  `--selftest` / `--selftest-translate` / `--selftest-speech` 走内建自检（stdout 输出）。
 //
 #include <windows.h>
 #include "App.h"
@@ -26,6 +26,19 @@ int runSelfTest(bool live) {
         SetConsoleOutputCP(CP_UTF8);
     }
     int failures = RunSelfTests(live);
+    fflush(stdout);
+    return failures;
+}
+
+int runSpeechSelfTest() {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+        if (!AttachConsole(ATTACH_PARENT_PROCESS)) AllocConsole();
+        FILE* f = nullptr;
+        freopen_s(&f, "CONOUT$", "w", stdout);
+        SetConsoleOutputCP(CP_UTF8);
+    }
+    int failures = RunSpeechSelfTest();
     fflush(stdout);
     return failures;
 }
@@ -80,6 +93,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
     if (args.find(L"--selftest-builtin") != std::wstring::npos)
         return runBuiltInSelfTest();
+    if (args.find(L"--selftest-speech") != std::wstring::npos)
+        return runSpeechSelfTest();
     if (args.find(L"--selftest") != std::wstring::npos) {
         const int result = runSelfTest(args.find(L"--selftest-translate") != std::wstring::npos);
         builtin::Shutdown();

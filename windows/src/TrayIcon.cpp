@@ -8,6 +8,7 @@ enum MenuId : UINT {
     kMenuToggle,
     kMenuReadHint,
     kMenuRewriteHint,
+    kMenuSpeakHint,
     kMenuSettings,
     kMenuQuit,
 };
@@ -66,6 +67,8 @@ void TrayIcon::showMenu(HWND owner) {
     std::wstring rewriteHint = std::wstring(actionName(s.rewriteShortcutAction)) + L":  " + s.rewriteShortcut.displayString();
     AppendMenuW(menu, MF_STRING | MF_GRAYED, kMenuReadHint, readHint.c_str());
     AppendMenuW(menu, MF_STRING | MF_GRAYED, kMenuRewriteHint, rewriteHint.c_str());
+    std::wstring speakHint = L"Read selection aloud:  " + s.speakShortcut.displayString();
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, kMenuSpeakHint, speakHint.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"Settings…");

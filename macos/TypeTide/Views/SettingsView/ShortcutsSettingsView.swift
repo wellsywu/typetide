@@ -2,7 +2,7 @@
 //  ShortcutsSettingsView.swift
 //  TypeTide
 //
-//  快捷键设置：读·划词翻译 / 写·输入改写。
+//  快捷键设置：读·划词翻译 / 写·输入改写 / 朗读。
 //
 
 import SwiftUI
@@ -11,11 +11,15 @@ import AppKit
 struct ShortcutsSettingsView: View {
     @State private var readShortcut = AppSettings.readShortcut
     @State private var rewriteShortcut = AppSettings.rewriteShortcut
+    @State private var speakShortcut = AppSettings.speakShortcut
     @State private var readStatus = TriggerController.shared.readShortcutStatus
     @State private var rewriteStatus = TriggerController.shared.rewriteShortcutStatus
+    @State private var speakStatus = TriggerController.shared.speakShortcutStatus
     @State private var validationMessage: String?
     @State private var readAction = AppSettings.readShortcutAction
     @State private var rewriteAction = AppSettings.rewriteShortcutAction
+
+    private enum Slot { case read, rewrite, speak }
 
     var body: some View {
         Form {
@@ -23,7 +27,7 @@ struct ShortcutsSettingsView: View {
                 ShortcutRecorderRow(icon: "text.magnifyingglass", color: .blue,
                                     title: "Translate selection", shortcut: $readShortcut,
                                     status: readStatus) { new in
-                    apply(new, forRead: true)
+                    apply(new, to: .read)
                 }
                 Picker("Translate shortcut action", selection: $readAction) {
                     ForEach(ShortcutAction.allCases) { action in
@@ -34,7 +38,7 @@ struct ShortcutsSettingsView: View {
                 ShortcutRecorderRow(icon: "arrow.left.arrow.right", color: .green,
                                     title: "Rewrite & replace", shortcut: $rewriteShortcut,
                                     status: rewriteStatus) { new in
-                    apply(new, forRead: false)
+                    apply(new, to: .rewrite)
                 }
                 Picker("Rewrite shortcut action", selection: $rewriteAction) {
                     ForEach(ShortcutAction.allCases) { action in
@@ -42,6 +46,12 @@ struct ShortcutsSettingsView: View {
                     }
                 }
                 .onChange(of: rewriteAction) { _, value in AppSettings.rewriteShortcutAction = value }
+                ShortcutRecorderRow(icon: "speaker.wave.2.fill", color: .orange,
+                                    title: "Read selection aloud", shortcut: $speakShortcut,
+                                    status: speakStatus) { new in
+                    apply(new, to: .speak)
+                }
+                SettingsNote(text: "Reads the selected text with a system voice. Press the shortcut again to stop.")
                 if let validationMessage {
                     SettingsNote(text: validationMessage, symbol: "exclamationmark.triangle.fill", tint: .orange)
                 }
@@ -63,19 +73,34 @@ struct ShortcutsSettingsView: View {
         .onAppear { verifyRegistration() }
     }
 
-    private func apply(_ shortcut: KeyboardShortcutPreference?, forRead: Bool) {
-        let other = forRead ? rewriteShortcut : readShortcut
-        guard shortcut == nil || other == nil || shortcut != other else {
-            validationMessage = "Translate and rewrite must use different shortcuts. The previous shortcut was kept."
-            if forRead { readShortcut = AppSettings.readShortcut }
-            else { rewriteShortcut = AppSettings.rewriteShortcut }
+    private func apply(_ shortcut: KeyboardShortcutPreference?, to slot: Slot) {
+        let others: [KeyboardShortcutPreference?]
+        switch slot {
+        case .read: others = [rewriteShortcut, speakShortcut]
+        case .rewrite: others = [readShortcut, speakShortcut]
+        case .speak: others = [readShortcut, rewriteShortcut]
+        }
+        guard shortcut == nil || !others.contains(shortcut) else {
+            validationMessage = "Translate, rewrite and read aloud must use different shortcuts. The previous shortcut was kept."
+            switch slot {
+            case .read: readShortcut = AppSettings.readShortcut
+            case .rewrite: rewriteShortcut = AppSettings.rewriteShortcut
+            case .speak: speakShortcut = AppSettings.speakShortcut
+            }
             return
         }
         validationMessage = shortcut.flatMap(riskyShortcutMessage)
-        if forRead { readShortcut = shortcut }
-        else { rewriteShortcut = shortcut }
-        if forRead { AppSettings.readShortcut = shortcut }
-        else { AppSettings.rewriteShortcut = shortcut }
+        switch slot {
+        case .read:
+            readShortcut = shortcut
+            AppSettings.readShortcut = shortcut
+        case .rewrite:
+            rewriteShortcut = shortcut
+            AppSettings.rewriteShortcut = shortcut
+        case .speak:
+            speakShortcut = shortcut
+            AppSettings.speakShortcut = shortcut
+        }
         verifyRegistration()
     }
 
@@ -83,7 +108,8 @@ struct ShortcutsSettingsView: View {
         TriggerController.shared.applyEnabledState()
         readStatus = TriggerController.shared.readShortcutStatus
         rewriteStatus = TriggerController.shared.rewriteShortcutStatus
-        if readShortcut == nil && rewriteShortcut == nil {
+        speakStatus = TriggerController.shared.speakShortcutStatus
+        if readShortcut == nil && rewriteShortcut == nil && speakShortcut == nil {
             validationMessage = "Set at least one shortcut so TypeTide can be triggered from the keyboard."
         } else if !TriggerController.shared.shortcutsReady {
             validationMessage = "One or more shortcuts could not be registered. Choose a different combination."
@@ -96,8 +122,10 @@ struct ShortcutsSettingsView: View {
     private func restoreDefaults() {
         readShortcut = AppSettings.defaultReadShortcut
         rewriteShortcut = AppSettings.defaultRewriteShortcut
+        speakShortcut = AppSettings.defaultSpeakShortcut
         AppSettings.readShortcut = readShortcut
         AppSettings.rewriteShortcut = rewriteShortcut
+        AppSettings.speakShortcut = speakShortcut
         validationMessage = nil
         verifyRegistration()
     }

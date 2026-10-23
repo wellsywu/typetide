@@ -25,6 +25,48 @@
     {"line": "event: ping", "content": null},
     {"line": "data: malformed", "content": null}
   ],
+  "speechLocales": {
+    "en": "en-US", "zh": "zh-CN", "hi": "hi-IN", "es": "es-ES", "fr": "fr-FR",
+    "ar": "ar-SA", "bn": "bn-IN", "ru": "ru-RU", "pt": "pt-BR", "id": "id-ID"
+  },
+  "voiceSelection": [
+    {
+      "name": "preferred region beats higher quality elsewhere",
+      "language": "zh", "preferred": "",
+      "voices": [{"id": "tw", "locale": "zh-TW", "quality": 2}, {"id": "cn-basic", "locale": "zh-CN", "quality": 0}, {"id": "cn-hq", "locale": "zh-CN", "quality": 1}],
+      "expected": "cn-hq"
+    },
+    {
+      "name": "falls back to same language in another region",
+      "language": "es", "preferred": "",
+      "voices": [{"id": "us", "locale": "en-US", "quality": 2}, {"id": "mx", "locale": "es_MX", "quality": 0}],
+      "expected": "mx"
+    },
+    {
+      "name": "user choice wins when installed",
+      "language": "zh", "preferred": "cn-basic",
+      "voices": [{"id": "cn-basic", "locale": "zh-CN", "quality": 0}, {"id": "cn-hq", "locale": "zh-CN", "quality": 1}],
+      "expected": "cn-basic"
+    },
+    {
+      "name": "missing user choice falls back to automatic",
+      "language": "en", "preferred": "removed-voice",
+      "voices": [{"id": "gb", "locale": "en-GB", "quality": 0}, {"id": "us", "locale": "en-US", "quality": 0}],
+      "expected": "us"
+    },
+    {
+      "name": "user choice for another language is ignored",
+      "language": "fr", "preferred": "us",
+      "voices": [{"id": "us", "locale": "en-US", "quality": 0}, {"id": "fr", "locale": "fr-FR", "quality": 0}],
+      "expected": "fr"
+    },
+    {
+      "name": "no installed voice for the language",
+      "language": "bn", "preferred": "",
+      "voices": [{"id": "us", "locale": "en-US", "quality": 0}, {"id": "in", "locale": "hi-IN", "quality": 0}],
+      "expected": null
+    }
+  ],
   "promptCases": [
     {
       "source": "zh",

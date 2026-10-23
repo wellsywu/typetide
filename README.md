@@ -50,6 +50,7 @@ No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaul
 
 - **Read · translate** — select text anywhere → popup with the translation. Trigger by shortcut, a floating icon next to the selection, or auto-translate on select.
 - **Write · rewrite in place** — write in your native language, press the rewrite shortcut, and the input field is replaced with the translation. Replace immediately or preview first.
+- **Read aloud** — hear the translation with the popup’s **Listen** button, have it read automatically when it finishes, or press the read-aloud shortcut to hear any selected text (press again to stop). Uses the system’s offline voices (AVSpeechSynthesizer / SAPI), so text never leaves your device; pick a voice and speed per language in Settings.
 - **Works in every app** — uses the Accessibility API (macOS) / UI Automation (Windows) to read the selection, with a clipboard-copy fallback for Electron/web apps, so it works even where text APIs don’t. The original clipboard is always restored.
 - **Undo-safe replacement** — replacements are pasted, preserving each app’s native undo stack.
 - **Local or cloud** — pluggable backends: **Built-in MLX** (Apple Silicon Mac), **Ollama** (offline, private), or any **OpenAI-compatible** API (`/chat/completions`, streaming). Switch in Settings.
@@ -120,8 +121,9 @@ Shortcuts, their actions, triggers, styles, and languages are all configurable i
 |---|---|---|
 | Translate selection (read) | <kbd>⌥</kbd><kbd>D</kbd> | <kbd>Alt</kbd><kbd>D</kbd> |
 | Rewrite & replace (write) | <kbd>⌥</kbd><kbd>R</kbd> | <kbd>Alt</kbd><kbd>R</kbd> |
+| Read selection aloud (press again to stop) | <kbd>⌥</kbd><kbd>S</kbd> | <kbd>Alt</kbd><kbd>S</kbd> |
 
-These are defaults, not requirements. Clear either shortcut in **Settings → Shortcuts**; if both are cleared, TypeTide warns that keyboard triggering is unavailable.
+These are defaults, not requirements. Clear any shortcut in **Settings → Shortcuts**; if all are cleared, TypeTide warns that keyboard triggering is unavailable.
 
 ## 🧠 How it works
 
@@ -188,7 +190,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build             # → build/TypeTide.exe
 ```
 
-Requirements: Windows 10+, Visual Studio 2022+ (MSVC, CMake, Ninja). No third-party dependencies — pure Win32 + WinHTTP + UI Automation. See [windows/README.md](windows/README.md) for architecture and the test harness.
+Requirements: Windows 10+, Visual Studio 2022+ (MSVC, CMake, Ninja). Run these from *Developer PowerShell for VS* — `cmake` is not on a plain PowerShell PATH — and quit a running TypeTide before rebuilding (the exe is locked). Installer + portable zip: `windows\scripts\build-release.ps1`. No third-party dependencies — pure Win32 + WinHTTP + UI Automation. See [windows/README.md](windows/README.md) for build, packaging, read-aloud usage, architecture and the test harness.
 
 **Releasing** — both platforms share one version (root `VERSION` file) and attach to the same GitHub release tag, in either order:
 
@@ -203,6 +205,7 @@ Whichever platform releases first creates the `vX.Y.Z` tag; the other uploads it
 
 ## 🔧 Troubleshooting
 
+- **"Couldn't read selected text"** → both capture paths came back empty (no UI Automation/Accessibility selection, and the synthetic copy didn't change the clipboard). Usually nothing is actually selected, the target app runs **as administrator** (a normal TypeTide can't send keys to or read from it), Ctrl+C / ⌘C isn't "copy" there (terminals, Vim, remote desktops), or the app copies slowly. In terminal apps that capture the mouse (e.g. Claude Code CLI) the highlight is drawn by the app, not the terminal — hold **Shift** while dragging to make a real terminal selection. Check whether the translate shortcut fails in the same place; on Windows set `TYPETIDE_DEBUG=1` and restart for capture details in `debug.log`.
 - **Shortcut does nothing** → macOS: confirm Accessibility is granted (Settings → General shows *Granted*) and TypeTide is enabled in the menu bar. Windows: another app may own the hotkey — pick a different one in Settings → Shortcuts.
 - **No translation** → Ollama: is `ollama serve` running and the model installed? (TypeTide auto-picks an installed model if your configured one is missing.) OpenAI: check base URL / key / model.
 - **Translation is very slow on a qwen3-class model** → TypeTide disables hidden “thinking”, preloads the selected model, and keeps it warm for 10 minutes. If it still crawls, the model may be too big for your hardware — try a smaller one from **Settings → Backend**.

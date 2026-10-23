@@ -45,6 +45,7 @@ TypeTide 把翻译变成一个原地完成的系统动作。它常驻菜单栏�
 
 - **读 · 翻译** — 在任意位置选中文字 → 弹窗显示译文。可用快捷键、选区旁的浮动图标或划词自动翻译触发。
 - **写 · 原地改写** — 用母语写字，按改写快捷键，输入框内容被替换成译文。可直接替换，也可先预览。
+- **朗读** — 弹窗里点 **Listen** 收听译文，也可以设置翻译完成后自动朗读，或按朗读快捷键直接朗读任意选中文字（再按一次停止）。使用系统自带的离线语音（AVSpeechSynthesizer / SAPI），文字不离开本机；设置里可按语言选择音色和语速。
 - **每个应用都能用** — 通过 Accessibility API（macOS）/ UI Automation（Windows）读取选区，对 Electron/网页类应用自动降级为剪贴板复制，文字接口不可用时也能工作。原剪贴板内容总会被还原。
 - **替换不破坏撤销** — 替换通过粘贴完成，保留每个应用原生的撤销栈（Ctrl+Z / ⌘Z 随时可撤销）。
 - **本地或云端** — 可插拔后端：**内置 MLX 模型**（Apple Silicon Mac）、**Ollama**（离线、私密）或任意 **OpenAI 兼容** API（`/chat/completions`，流式）。设置里一键切换。
@@ -113,8 +114,9 @@ macOS：在**系统设置 → 隐私与安全性 → 辅助功能**里允许 Typ
 |---|---|---|
 | 翻译选中文字（读） | <kbd>⌥</kbd><kbd>D</kbd> | <kbd>Alt</kbd><kbd>D</kbd> |
 | 改写并替换（写） | <kbd>⌥</kbd><kbd>R</kbd> | <kbd>Alt</kbd><kbd>R</kbd> |
+| 朗读选中文字（再按一次停止） | <kbd>⌥</kbd><kbd>S</kbd> | <kbd>Alt</kbd><kbd>S</kbd> |
 
-这只是默认值，并非强制设置。你可以在**设置 → 快捷键**中彻底清空任意一项；如果两项都清空，TypeTide 会提醒键盘触发已不可用，建议至少保留一个。
+这只是默认值，并非强制设置。你可以在**设置 → 快捷键**中彻底清空任意一项；如果全部清空，TypeTide 会提醒键盘触发已不可用，建议至少保留一个。
 
 ## 🧠 工作原理
 
@@ -181,7 +183,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build             # → build/TypeTide.exe
 ```
 
-要求：Windows 10+、Visual Studio 2022+（MSVC、CMake、Ninja）。零第三方依赖——纯 Win32 + WinHTTP + UI Automation。架构与测试体系见 [windows/README.md](windows/README.md)。
+要求：Windows 10+、Visual Studio 2022+（MSVC、CMake、Ninja）。请在 *Developer PowerShell for VS* 里执行上面的命令（普通 PowerShell 的 PATH 里没有 `cmake`），重新编译前先退出正在运行的 TypeTide（exe 会被锁住）。打安装包和便携 zip：`windows\scripts\build-release.ps1`。零第三方依赖——纯 Win32 + WinHTTP + UI Automation。编译、打包、朗读用法、架构与测试体系见 [windows/README.md](windows/README.md)。
 
 **发版** —— 双端共享一个版本号（根目录 `VERSION` 文件），可以以任意先后顺序附着到同一个 GitHub release：
 
@@ -196,6 +198,7 @@ cmake --build build             # → build/TypeTide.exe
 
 ## 🔧 常见问题
 
+- **提示 "Couldn't read selected text"** → 两种取词方式都没拿到文字：UI Automation 读不到选区，模拟 Ctrl+C 也没让剪贴板变化。常见原因：其实没选中（焦点已经移走）；目标程序**以管理员身份运行**（普通权限的 TypeTide 无法向它发按键、读选区）；在终端、Vim、远程桌面等环境里 Ctrl+C 不是"复制"；或者应用复制太慢。在接管鼠标的终端程序里（例如 Claude Code 命令行），高亮是程序自己画的，终端本身没有选区，请**按住 Shift 拖动**来选中。先看同一处 Alt+D 是否也失败；Windows 上设置 `TYPETIDE_DEBUG=1` 后重启，可在 `debug.log` 里看到取词细节。
 - **快捷键没反应** → macOS：确认辅助功能已授权（设置 → General 显示 *Granted*）且菜单栏里 TypeTide 处于开启状态。Windows：可能有其他应用占用了该热键——在**设置 → Shortcuts** 里换一个。
 - **没有译文** → Ollama：`ollama serve` 在运行吗？模型装了吗？（配置的模型没装时 TypeTide 会自动换成已装的。）OpenAI：检查 base URL / key / 模型名。
 - **qwen3 之类的模型翻译特别慢** → TypeTide 已为 Ollama 模型自动关闭隐藏「思考」；如果还是慢，可能是模型对你的硬件太大了——在**设置 → Backend** 的下拉框里换个小的。

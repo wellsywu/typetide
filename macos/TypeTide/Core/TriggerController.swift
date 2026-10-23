@@ -5,6 +5,7 @@
 //  编排主链路：
 //  - 读·划词翻译：快捷键 / 划词图标 / 自动 → 弹窗流式显示译文。
 //  - 写·输入改写：快捷键 → 译为目标语言 → 直接替换或先预览。
+//  - 朗读：快捷键朗读选中文字（再按停止）/ 弹窗 Listen / 翻译完成自动朗读。
 //
 
 import AppKit
@@ -17,6 +18,7 @@ final class TriggerController {
 
     private let readHotkeyID: UInt32 = 1
     private let rewriteHotkeyID: UInt32 = 2
+    private let speakHotkeyID: UInt32 = 3
     private let maximumInputCharacters = 5_000
 
     private var streamTask: Task<Void, Never>?
@@ -25,12 +27,14 @@ final class TriggerController {
 
     private(set) var readShortcutStatus: ShortcutRegistrationStatus = .inactive
     private(set) var rewriteShortcutStatus: ShortcutRegistrationStatus = .inactive
+    private(set) var speakShortcutStatus: ShortcutRegistrationStatus = .inactive
 
     var shortcutsReady: Bool {
-        ShortcutConfiguration.isReady(
-            read: AppSettings.readShortcut, readStatus: readShortcutStatus,
-            rewrite: AppSettings.rewriteShortcut, rewriteStatus: rewriteShortcutStatus
-        )
+        ShortcutConfiguration.isReady([
+            (AppSettings.readShortcut, readShortcutStatus),
+            (AppSettings.rewriteShortcut, rewriteShortcutStatus),
+            (AppSettings.speakShortcut, speakShortcutStatus),
+        ])
     }
 
     /// 母语（读模式的目标 / 写模式的源）
@@ -41,6 +45,9 @@ final class TriggerController {
     // MARK: - 生命周期
 
     func start() {
+        SpeechService.shared.onStateChanged = {
+            PopupController.shared.currentModel?.isSpeaking = SpeechService.shared.isSpeaking(from: .popup)
+        }
         applyEnabledState()
     }
 
@@ -51,14 +58,20 @@ final class TriggerController {
         SelectionIconWindow.shared.hide()
         readShortcutStatus = .inactive
         rewriteShortcutStatus = .inactive
+        speakShortcutStatus = .inactive
 
-        guard AppSettings.isEnabled else { return }
+        guard AppSettings.isEnabled else {
+            SpeechService.shared.stop()
+            return
+        }
 
         let readShortcut = AppSettings.readShortcut
         let rewriteShortcut = AppSettings.rewriteShortcut
-        if ShortcutConfiguration.isDuplicate(readShortcut, rewriteShortcut) {
+        let speakShortcut = AppSettings.speakShortcut
+        if ShortcutConfiguration.hasDuplicates([readShortcut, rewriteShortcut, speakShortcut]) {
             readShortcutStatus = .duplicate
             rewriteShortcutStatus = .duplicate
+            speakShortcutStatus = .duplicate
             return
         }
 
@@ -75,6 +88,13 @@ final class TriggerController {
             }
         } else {
             rewriteShortcutStatus = .notConfigured
+        }
+        if let speakShortcut {
+            speakShortcutStatus = GlobalShortcutCenter.shared.register(id: speakHotkeyID, shortcut: speakShortcut) { [weak self] in
+                Task { @MainActor in self?.handleSpeak() }
+            }
+        } else {
+            speakShortcutStatus = .notConfigured
         }
 
         setupSelectionTrigger()
@@ -145,9 +165,17 @@ final class TriggerController {
         let anchor = PopupPositioner.anchorRect(element: element, range: range)
         let dir = targetOverride.map { (from: Language.detect(in: text), to: $0) }
             ?? resolveDirection(text: text, mode: AppSettings.readDirection, isWrite: false)
+        SpeechService.shared.stop()   // 新翻译开始，停止之前的朗读
         let model = PopupController.shared.show(original: text, target: dir.to, anchor: anchor,
                                                 onReplace: nil, dismissOnInteraction: dismissOnInteraction)
-        model.onDismiss = { [weak self] in self?.streamTask?.cancel() }
+        model.onDismiss = { [weak self] in
+            self?.streamTask?.cancel()
+            self?.stopPopupSpeech()
+        }
+        model.onSpeak = { [weak self, weak model] in
+            guard let self, let model else { return }
+            self.speakPopupTranslation(model, toggle: true)
+        }
         model.onReplace = { [weak model] in
             guard let model, !model.translation.isEmpty else { return }
             Task { @MainActor in
@@ -157,6 +185,7 @@ final class TriggerController {
         }
         model.onRetarget = { [weak self, weak model] newTarget in
             guard let self, let model else { return }
+            self.stopPopupSpeech()
             model.targetLanguage = newTarget
             self.runTranslationStream(text: text, from: dir.from, to: newTarget,
                                       style: .faithful, into: model)
@@ -197,6 +226,7 @@ final class TriggerController {
                 if model.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     model.failTranslation("No translation returned")
                 } else {
+                    if AppSettings.autoSpeakTranslation { speakPopupTranslation(model, toggle: false) }
                     try? await Task.sleep(for: .milliseconds(420))
                     if !Task.isCancelled { model.finishTide() }
                 }
@@ -237,8 +267,16 @@ final class TriggerController {
                 guard isCurrentRewrite(requestID) else { return }
                 // 先预览：弹窗显示译文 + Replace 按钮（顶部可改目标语言）
                 let anchor = PopupPositioner.anchorRect(element: cap.element, range: cap.selectedRange)
+                SpeechService.shared.stop()
                 let model = PopupController.shared.show(original: cap.text, target: dir.to, anchor: anchor, onReplace: nil)
-                model.onDismiss = { [weak self] in self?.streamTask?.cancel() }
+                model.onDismiss = { [weak self] in
+                    self?.streamTask?.cancel()
+                    self?.stopPopupSpeech()
+                }
+                model.onSpeak = { [weak self, weak model] in
+                    guard let self, let model else { return }
+                    self.speakPopupTranslation(model, toggle: true)
+                }
                 model.onReplace = { [weak self, weak model] in
                     guard let self, self.isCurrentRewrite(requestID),
                           let model, !model.translation.isEmpty else { return }
@@ -250,6 +288,7 @@ final class TriggerController {
                 }
                 model.onRetarget = { [weak self, weak model] newTarget in
                     guard let self, let model else { return }
+                    self.stopPopupSpeech()
                     model.targetLanguage = newTarget
                     self.runTranslationStream(text: cap.text, from: dir.from, to: newTarget, style: style, into: model)
                 }
@@ -269,6 +308,56 @@ final class TriggerController {
                 }
             }
         }
+    }
+
+    // MARK: - 朗读
+
+    /// 朗读快捷键：正在读则停止，否则取词并朗读（不弹窗；失败才弹提示）
+    func handleSpeak() {
+        guard AppSettings.isEnabled else { return }
+        if SpeechService.shared.isSpeaking {
+            SpeechService.shared.stop()
+            return
+        }
+        guard AccessibilityPermission.isGranted else {
+            AccessibilityPermission.request()
+            return
+        }
+        guard !AppSettings.shouldSkipFrontmostApplication() else { return }
+        Task { @MainActor in
+            guard let cap = await SelectionCapture.readSelection() else {
+                presentCaptureFailure("Couldn’t read selected text. Select some text, then press the read-aloud shortcut again.")
+                return
+            }
+            guard cap.text.count <= maximumInputCharacters else {
+                presentCaptureFailure("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).")
+                return
+            }
+            do {
+                try SpeechService.shared.speak(cap.text, language: Language.detect(in: cap.text), source: .shortcut)
+            } catch {
+                presentCaptureFailure(error.localizedDescription)
+            }
+        }
+    }
+
+    /// 弹窗 Listen（toggle=true，正在读则停止）/ 翻译完成自动朗读
+    private func speakPopupTranslation(_ model: TranslationPopupModel, toggle: Bool) {
+        if SpeechService.shared.isSpeaking(from: .popup) {
+            if toggle { SpeechService.shared.stop() }
+            return
+        }
+        model.notice = nil
+        do {
+            try SpeechService.shared.speak(model.translation, language: model.targetLanguage, source: .popup)
+        } catch {
+            model.notice = error.localizedDescription
+        }
+    }
+
+    /// 弹窗关闭 / 改目标语言时只停弹窗发起的朗读，快捷键朗读不受影响
+    private func stopPopupSpeech() {
+        if SpeechService.shared.isSpeaking(from: .popup) { SpeechService.shared.stop() }
     }
 
     private func isCurrentRewrite(_ requestID: UInt64) -> Bool {

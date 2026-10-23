@@ -32,6 +32,20 @@ final class OptionalShortcutTests: XCTestCase {
         XCTAssertFalse(ShortcutConfiguration.isDuplicate(nil, nil))
     }
 
+    func testDuplicatesAcrossAllThreeShortcuts() {
+        let speak = KeyboardShortcutPreference(keyCode: 1, modifiers: [.option])
+        XCTAssertFalse(ShortcutConfiguration.hasDuplicates([read, rewrite, speak]))
+        XCTAssertTrue(ShortcutConfiguration.hasDuplicates([read, rewrite, read]))
+        XCTAssertFalse(ShortcutConfiguration.hasDuplicates([nil, rewrite, nil]))
+    }
+
+    func testReadinessRequiresEveryConfiguredShortcutRegistered() {
+        let speak = KeyboardShortcutPreference(keyCode: 1, modifiers: [.option])
+        XCTAssertTrue(ShortcutConfiguration.isReady([(read, .registered), (nil, .notConfigured), (speak, .registered)]))
+        XCTAssertFalse(ShortcutConfiguration.isReady([(read, .registered), (speak, .unavailable(-9878))]))
+        XCTAssertFalse(ShortcutConfiguration.isReady([(nil, .notConfigured), (nil, .notConfigured)]))
+    }
+
     func testShortcutEventDebouncerCoalescesOnlyRapidRepeatsOfSameShortcut() {
         var debouncer = ShortcutEventDebouncer(minimumIntervalNanoseconds: 300)
 

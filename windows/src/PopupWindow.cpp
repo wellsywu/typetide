@@ -49,6 +49,9 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     error_.clear();
     loading_ = true;
     copiedFlash_ = false;
+    finished_ = false;
+    speaking_ = false;
+    notice_.clear();
     tidePhase_ = TidePhase::Waiting;
     tideTick_ = settleTicks_ = 0;
     BOOL clientAnimations = TRUE;
@@ -119,6 +122,8 @@ void PopupWindow::appendDelta(const std::wstring& delta) {
 void PopupWindow::finishTranslation() {
     if (!hwnd_ || translation_.empty()) return;
     loading_ = false;
+    finished_ = true;
+    layoutAndResize();  // Listen 按钮此时出现
     if (animationsEnabled_) {
         tidePhase_ = TidePhase::Settling;
         settleTicks_ = 0;
@@ -149,12 +154,32 @@ void PopupWindow::resetForRetranslate() {
     if (!hwnd_) return;
     translation_.clear();
     error_.clear();
+    notice_.clear();
     loading_ = true;
+    finished_ = false;
     tidePhase_ = TidePhase::Waiting;
     tideTick_ = settleTicks_ = 0;
     SetTimer(hwnd_, kTideTimer, animationsEnabled_ ? 33 : 160, nullptr);
     layoutAndResize();
     InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void PopupWindow::setSpeaking(bool speaking) {
+    if (speaking_ == speaking) return;
+    speaking_ = speaking;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void PopupWindow::setNotice(const std::wstring& notice) {
+    if (notice_ == notice) return;
+    notice_ = notice;
+    if (!hwnd_) return;
+    layoutAndResize();
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+bool PopupWindow::showListen() const {
+    return static_cast<bool>(onSpeak) && finished_ && !translation_.empty() && error_.empty();
 }
 
 void PopupWindow::updateFonts() {
@@ -196,6 +221,13 @@ void PopupWindow::layoutAndResize() {
                           : translation_;
     RECT rc{0, 0, contentW, 0};
     DrawTextW(dc, bodyText.c_str(), -1, &rc, DT_WORDBREAK | DT_CALCRECT);
+    noticeHeight_ = 0;
+    if (!notice_.empty() && error_.empty()) {
+        SelectObject(dc, fontSmall_);
+        RECT nr{0, 0, contentW, 0};
+        DrawTextW(dc, notice_.c_str(), -1, &nr, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+        noticeHeight_ = nr.bottom;
+    }
     SelectObject(dc, old);
     ReleaseDC(hwnd_, dc);
     textHeight_ = rc.bottom > px(20) ? rc.bottom : px(20);
@@ -218,7 +250,8 @@ void PopupWindow::layoutAndResize() {
     const int btnH = px(32);
     const int btnGap = px(ui::spacing::Medium);
 
-    int height = headerH + 1 + padY + textH + (hasButtons ? btnGap + btnH : 0) + padY;
+    int height = headerH + 1 + padY + textH + (noticeHeight_ ? btnGap + noticeHeight_ : 0) +
+                 (hasButtons ? btnGap + btnH : 0) + padY;
 
     // 命中区域
     const int chipH = px(20);
@@ -230,6 +263,8 @@ void PopupWindow::layoutAndResize() {
     int btnY = height - padY - btnH;
     int replaceW = showReplace_ ? px(84) : 0;
     int copyW = px(70);
+    int listenW = px(84);
+    rcListen_ = {};
     if (!error_.empty() && onRetry) {
         rcCopy_ = rcReplace_ = RECT{};
         rcRetry_ = {width - padX - px(76), btnY, width - padX, btnY + btnH};
@@ -243,6 +278,8 @@ void PopupWindow::layoutAndResize() {
             rcReplace_ = {};
         }
         rcCopy_ = {x - copyW, btnY, x, btnY + btnH};
+        if (showListen())
+            rcListen_ = {rcCopy_.left - px(10) - listenW, btnY, rcCopy_.left - px(10), btnY + btnH};
     } else {
         rcCopy_ = rcReplace_ = rcRetry_ = RECT{};
     }
@@ -348,6 +385,14 @@ void PopupWindow::paint(HDC dc) {
     }
     RestoreDC(dc, saved);
 
+    if (noticeHeight_) {
+        SelectObject(dc, fontSmall_);
+        SetTextColor(dc, th.warning);
+        RECT rcNotice{padX, textBottom + px(ui::spacing::Medium), client.right - padX,
+                      textBottom + px(ui::spacing::Medium) + noticeHeight_};
+        DrawTextW(dc, notice_.c_str(), -1, &rcNotice, DT_WORDBREAK | DT_NOPREFIX);
+    }
+
     // 点阵潮汐：等待/流式输出时循环，完成时快速扫过一次后停下。
     const bool activityActive = tidePhase_ == TidePhase::Waiting ||
         tidePhase_ == TidePhase::Flowing || tidePhase_ == TidePhase::Settling;
@@ -443,6 +488,8 @@ void PopupWindow::paint(HDC dc) {
         DrawTextW(dc, label, -1, (RECT*)&r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     };
     if (!translation_.empty() && error_.empty()) {
+        if (showListen())
+            drawButton(rcListen_, speaking_ ? L"■ Stop" : L"🔊 Listen", false, hover_ == Region::Listen);
         drawButton(rcCopy_, copiedFlash_ ? L"Copied ✓" : L"Copy", false, hover_ == Region::Copy);
         if (showReplace_) drawButton(rcReplace_, L"Replace", true, hover_ == Region::Replace);
     }
@@ -453,6 +500,7 @@ void PopupWindow::paint(HDC dc) {
 PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
     if (PtInRect(&rcClose_, pt)) return Region::Close;
     if (PtInRect(&rcLang_, pt)) return Region::Lang;
+    if (rcListen_.right > rcListen_.left && PtInRect(&rcListen_, pt)) return Region::Listen;
     if (rcCopy_.right > rcCopy_.left && PtInRect(&rcCopy_, pt)) return Region::Copy;
     if (showReplace_ && rcReplace_.right > rcReplace_.left && PtInRect(&rcReplace_, pt)) return Region::Replace;
     if (rcRetry_.right > rcRetry_.left && PtInRect(&rcRetry_, pt)) return Region::Retry;
@@ -569,6 +617,9 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 SetTimer(hwnd_, kCopiedTimer, 1200, nullptr);
             }
+            return 0;
+        case Region::Listen:
+            if (onSpeak) onSpeak();
             return 0;
         case Region::Replace:
             if (onReplace) onReplace();

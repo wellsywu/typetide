@@ -1,6 +1,6 @@
 //
 //  PopupWindow.h — 翻译弹窗（对应 macOS 的 PopupController + TranslationPopupView）。
-//  无激活置顶窗口：流式展示译文，Copy / Replace / 改目标语言 / Esc / 点外部关闭。
+//  无激活置顶窗口：流式展示译文，Listen / Copy / Replace / 改目标语言 / Esc / 点外部关闭。
 //
 #pragma once
 #include <windows.h>
@@ -23,6 +23,10 @@ public:
     void setTarget(Language target);
     /// 重新进入 loading（重定向语言后重新翻译）
     void resetForRetranslate();
+    /// 朗读状态（Listen ⇄ Stop）
+    void setSpeaking(bool speaking);
+    /// 按钮上方的一行提示（例如没有可用音色）；空串清除
+    void setNotice(const std::wstring& notice);
 
     void close();
     bool isVisible() const { return hwnd_ != nullptr; }
@@ -35,6 +39,8 @@ public:
     std::function<void(Language)> onRetarget;
     /// 错误状态下重试当前请求
     std::function<void()> onRetry;
+    /// 点击 Listen / Stop（App 负责朗读或停止）
+    std::function<void()> onSpeak;
     /// 弹窗关闭（App 取消未完成的流）
     std::function<void()> onClosed;
 
@@ -43,9 +49,10 @@ private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
-    enum class Region { None, Close, Lang, Copy, Replace, Retry };
+    enum class Region { None, Close, Lang, Listen, Copy, Replace, Retry };
 
     void layoutAndResize();
+    bool showListen() const;
     void paint(HDC dc);
     Region hitTest(POINT pt) const;
     void showLangMenu();
@@ -67,6 +74,10 @@ private:
     bool loading_ = true;
     Language target_ = Language::English;
     bool copiedFlash_ = false;
+    bool finished_ = false;   // 译文已完整（才允许朗读）
+    bool speaking_ = false;
+    std::wstring notice_;
+    int noticeHeight_ = 0;
     enum class TidePhase { Waiting, Flowing, Settling, Complete, Failed };
     TidePhase tidePhase_ = TidePhase::Waiting;
     bool animationsEnabled_ = true;
@@ -81,7 +92,7 @@ private:
     bool trackingMouse_ = false;
     bool menuOpen_ = false;
 
-    RECT rcClose_{}, rcLang_{}, rcCopy_{}, rcReplace_{}, rcRetry_{};
+    RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{};
     HFONT fontHeader_ = nullptr, fontBody_ = nullptr, fontSmall_ = nullptr;
 
     int mouseHookId_ = 0, keyHookId_ = 0;

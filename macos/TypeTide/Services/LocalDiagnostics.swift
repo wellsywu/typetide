@@ -14,6 +14,7 @@ enum DiagnosticEventName: String, Codable {
     case replacement
     case shortcutRegistration
     case backendHealthCheck
+    case speech
 }
 
 struct DiagnosticEvent: Codable, Identifiable, Equatable {

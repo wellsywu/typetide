@@ -27,6 +27,14 @@ std::wstring Hotkey::displayString() const {
     return s;
 }
 
+bool Settings::hasDuplicateShortcuts() const {
+    const Hotkey* all[] = {&readShortcut, &rewriteShortcut, &speakShortcut};
+    for (size_t i = 0; i < std::size(all); ++i)
+        for (size_t j = i + 1; j < std::size(all); ++j)
+            if (all[i]->isConfigured() && *all[i] == *all[j]) return true;
+    return false;
+}
+
 Settings& Settings::shared() {
     static Settings s = [] {
         Settings v;
@@ -116,6 +124,7 @@ void Settings::load() {
     };
     loadHotkey("readShortcut", readShortcut);
     loadHotkey("rewriteShortcut", rewriteShortcut);
+    loadHotkey("speakShortcut", speakShortcut);
     auto loadAction = [&](const char* key, ShortcutAction fallback) {
         const std::string value = str(key, "");
         if (value == "nativePopup") return ShortcutAction::NativePopup;
@@ -136,6 +145,17 @@ void Settings::load() {
     rewritePreview = boolean("rewritePreview", rewritePreview);
     if (auto s2 = lang::StyleFromCode(str("readStyle", ""))) readStyle = *s2;
     if (auto s2 = lang::StyleFromCode(str("rewriteStyle", ""))) rewriteStyle = *s2;
+
+    if (root["speechRate"].type() == json::Value::Type::Number) {
+        const double rate = root["speechRate"].asNumber(speechRate);
+        speechRate = rate >= 0.5 && rate <= 2.0 ? rate : 1.0;
+    }
+    autoSpeakTranslation = boolean("autoSpeakTranslation", autoSpeakTranslation);
+    speechVoices.clear();
+    if (const json::Object* voices = root["speechVoices"].object())
+        for (const auto& [code, id] : *voices)
+            if (lang::FromCode(code) && id.isString() && !id.asString().empty() && id.asString().size() <= 512)
+                speechVoices[code] = util::Widen(id.asString());
 
     skipApps.clear();
     if (const json::Array* arr = root["skipApps"].array())
@@ -187,6 +207,7 @@ bool Settings::save() const {
     };
     root["readShortcut"] = hotkeyJson(readShortcut);
     root["rewriteShortcut"] = hotkeyJson(rewriteShortcut);
+    root["speakShortcut"] = hotkeyJson(speakShortcut);
     auto actionCode = [](ShortcutAction action) -> std::string {
         switch (action) {
         case ShortcutAction::NativePopup: return "nativePopup";
@@ -207,6 +228,12 @@ bool Settings::save() const {
     root["rewritePreview"] = rewritePreview;
     root["readStyle"] = lang::StyleCode(readStyle);
     root["rewriteStyle"] = lang::StyleCode(rewriteStyle);
+
+    root["speechRate"] = speechRate;
+    root["autoSpeakTranslation"] = autoSpeakTranslation;
+    json::Object voices;
+    for (const auto& [code, id] : speechVoices) voices[code] = util::Narrow(id);
+    root["speechVoices"] = json::Value(std::move(voices));
 
     json::Array apps;
     for (auto& a : skipApps) apps.push_back(util::Narrow(a));

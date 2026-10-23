@@ -148,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                  action: nil, keyEquivalent: "")
         rewrite.isEnabled = false
         statusMenu.addItem(rewrite)
+        let speak = NSMenuItem(title: "Read selection aloud:  \(AppSettings.speakShortcut?.displayString ?? "Not set")",
+                               action: nil, keyEquivalent: "")
+        speak.isEnabled = false
+        statusMenu.addItem(speak)
         statusMenu.addItem(.separator())
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")

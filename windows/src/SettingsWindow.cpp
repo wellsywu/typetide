@@ -6,6 +6,7 @@
 #include "OllamaModels.h"
 #include "resource.h"
 #include "Settings.h"
+#include "Speech.h"
 #include "Translator.h"
 #include "UpdateChecker.h"
 #include "Util.h"
@@ -17,6 +18,7 @@
 #include <uxtheme.h>
 #include <string>
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -52,11 +54,14 @@ enum CtrlId : int {
     // Shortcuts
     kHkReadLabel, kHkRead, kReadWin, kHkReadClear,
     kHkRewriteLabel, kHkRewrite, kRewriteWin, kHkRewriteClear,
+    kHkSpeakLabel, kHkSpeak, kSpeakWin, kHkSpeakClear,
     kReadActionLabel, kReadAction, kRewriteActionLabel, kRewriteAction,
     kHkRestoreDefaults, kHkVerify, kHkNote,
     // Behavior
     kTriggerLabel, kTrigger, kPreview,
     kReadStyleLabel, kReadStyle, kRewriteStyleLabel, kRewriteStyle,
+    kSpeechRateLabel, kSpeechRate, kNativeVoiceLabel, kNativeVoice, kNativeVoicePreview,
+    kForeignVoiceLabel, kForeignVoice, kForeignVoicePreview, kAutoSpeak, kSpeechHint,
     // Skip apps
     kSkipEdit, kSkipAdd, kSkipList, kSkipRemove, kSkipHint,
     // Diagnostics
@@ -84,6 +89,7 @@ struct State {
     std::shared_ptr<std::atomic<bool>> modelDownloadCancel;
     int clientWidth = 0;
     int clientHeight = 0;
+    std::vector<std::wstring> nativeVoiceIds, foreignVoiceIds;  // 音色下拉框各项对应的 id（0 = 自动）
 };
 
 State g;
@@ -409,12 +415,127 @@ Hotkey hotkeyFromControl(WORD w) {
     return hk;
 }
 
+/// 快捷键行：HOTKEY 控件 / Win 复选框 / Clear 按钮 ⇄ Settings 字段
+struct ShortcutRow {
+    int hotkey, win, clear;
+    Hotkey Settings::*field;
+};
+constexpr ShortcutRow kShortcutRows[] = {
+    {kHkRead, kReadWin, kHkReadClear, &Settings::readShortcut},
+    {kHkRewrite, kRewriteWin, kHkRewriteClear, &Settings::rewriteShortcut},
+    {kHkSpeak, kSpeakWin, kHkSpeakClear, &Settings::speakShortcut},
+};
+
 void updateShortcutControls() {
     const Settings& s = Settings::shared();
-    EnableWindow(ctrl(kReadWin), s.readShortcut.isConfigured());
-    EnableWindow(ctrl(kRewriteWin), s.rewriteShortcut.isConfigured());
-    EnableWindow(ctrl(kHkReadClear), s.readShortcut.isConfigured());
-    EnableWindow(ctrl(kHkRewriteClear), s.rewriteShortcut.isConfigured());
+    for (const auto& row : kShortcutRows) {
+        EnableWindow(ctrl(row.win), (s.*row.field).isConfigured());
+        EnableWindow(ctrl(row.clear), (s.*row.field).isConfigured());
+    }
+}
+
+/// hk 是否与本行以外的已配置快捷键重复
+bool duplicatesOtherShortcut(const Settings& s, const ShortcutRow& row, const Hotkey& hk) {
+    for (const auto& other : kShortcutRows)
+        if (other.hotkey != row.hotkey && (s.*other.field).isConfigured() && s.*other.field == hk)
+            return true;
+    return false;
+}
+
+enum class RowResult { NotMine, Ignored, Changed };
+
+RowResult handleShortcutRow(int id, int code) {
+    Settings& s = Settings::shared();
+    auto warnDuplicate = [] {
+        MessageBoxW(g.hwnd, L"Translate, rewrite and read aloud must use different shortcuts.",
+                    L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
+    };
+    for (const auto& row : kShortcutRows) {
+        Hotkey& current = s.*row.field;
+        if (id == row.hotkey) {
+            if (code != EN_CHANGE) return RowResult::Ignored;
+            Hotkey hk = hotkeyFromControl((WORD)SendMessageW(ctrl(row.hotkey), HKM_GETHOTKEY, 0, 0));
+            if (hk.vk == 0) {
+                current = {0, 0};
+                CheckDlgButton(g.hwnd, row.win, BST_UNCHECKED);
+                return RowResult::Changed;
+            }
+            if (IsDlgButtonChecked(g.hwnd, row.win) == BST_CHECKED) hk.modifiers |= MOD_WIN;
+            if (duplicatesOtherShortcut(s, row, hk)) {
+                warnDuplicate();
+                SendMessageW(ctrl(row.hotkey), HKM_SETHOTKEY, hotkeyToControl(current), 0);
+                return RowResult::Ignored;
+            }
+            current = hk;
+            return RowResult::Changed;
+        }
+        if (id == row.win) {
+            if (!current.isConfigured()) {
+                CheckDlgButton(g.hwnd, row.win, BST_UNCHECKED);
+                return RowResult::Ignored;
+            }
+            Hotkey hk = current;
+            if (IsDlgButtonChecked(g.hwnd, row.win) == BST_CHECKED) hk.modifiers |= MOD_WIN;
+            else hk.modifiers &= ~MOD_WIN;
+            if (duplicatesOtherShortcut(s, row, hk)) {
+                warnDuplicate();
+                CheckDlgButton(g.hwnd, row.win, current.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
+                return RowResult::Ignored;
+            }
+            current = hk;
+            return RowResult::Changed;
+        }
+        if (id == row.clear) {
+            current = {0, 0};
+            SendMessageW(ctrl(row.hotkey), HKM_SETHOTKEY, 0, 0);
+            CheckDlgButton(g.hwnd, row.win, BST_UNCHECKED);
+            return RowResult::Changed;
+        }
+    }
+    return RowResult::NotMine;
+}
+
+// ---------- 朗读设置 ----------
+
+void fillVoiceCombo(int comboId, Language language, std::vector<std::wstring>& ids) {
+    HWND combo = ctrl(comboId);
+    const Settings& s = Settings::shared();
+    const auto voices = speech::Service::shared().voices(language);
+    auto it = s.speechVoices.find(lang::Code(language));
+    const std::wstring chosen = it != s.speechVoices.end() ? it->second : L"";
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    SendMessageW(combo, CB_ADDSTRING, 0,
+                 (LPARAM)(voices.empty() ? L"No voice installed for this language" : L"Automatic"));
+    ids.assign(1, L"");
+    int selected = 0;
+    for (const auto& v : voices) {
+        std::wstring label = v.name + L" (" + v.locale + L")";
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)label.c_str());
+        if (v.id == chosen) selected = (int)ids.size();
+        ids.push_back(v.id);
+    }
+    SendMessageW(combo, CB_SETCURSEL, selected, 0);
+}
+
+void fillVoiceCombos() {
+    const Settings& s = Settings::shared();
+    fillVoiceCombo(kNativeVoice, s.nativeLanguage, g.nativeVoiceIds);
+    fillVoiceCombo(kForeignVoice, s.foreignLanguage, g.foreignVoiceIds);
+}
+
+void storeVoiceChoice(int comboId, Language language, const std::vector<std::wstring>& ids) {
+    Settings& s = Settings::shared();
+    const int idx = (int)SendMessageW(ctrl(comboId), CB_GETCURSEL, 0, 0);
+    const std::wstring id = idx > 0 && idx < (int)ids.size() ? ids[idx] : L"";
+    if (id.empty()) s.speechVoices.erase(lang::Code(language));
+    else s.speechVoices[lang::Code(language)] = id;
+}
+
+void previewVoice(Language language) {
+    std::wstring error;
+    if (!speech::Service::shared().speak(speech::SampleText(language), language,
+                                         speech::Source::Preview, &error))
+        MessageBoxW(g.hwnd, error.c_str(), L"TypeTide — read aloud", MB_OK | MB_ICONINFORMATION);
 }
 
 // ---------- 页构建 ----------
@@ -614,22 +735,30 @@ void buildPages() {
         make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 34, 155, 24, kHkRewrite),
         make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 35, 80, 22, kRewriteWin),
         make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 34, 64, 24, kHkRewriteClear),
-        makeLabel(L"Translate action:", x, y + 76, 180, kReadActionLabel),
-        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 72, 300, 220, kReadAction),
-        makeLabel(L"Rewrite action:", x, y + 110, 180, kRewriteActionLabel),
-        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 106, 300, 220, kRewriteAction),
-        make(L"BUTTON", L"Restore defaults", WS_TABSTOP | BS_PUSHBUTTON, x, y + 150, 120, 28, kHkRestoreDefaults),
-        make(L"BUTTON", L"Verify shortcuts", WS_TABSTOP | BS_PUSHBUTTON, x + 130, y + 150, 120, 28, kHkVerify),
-        makeLabel(L"Changes apply immediately. Keep at least one shortcut; configured shortcuts must be different.",
-                  x, y + 190, w, kHkNote),
+        makeLabel(L"Read selection aloud:", x, y + 72, 180, kHkSpeakLabel),
+        make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 68, 155, 24, kHkSpeak),
+        make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 69, 80, 22, kSpeakWin),
+        make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 68, 64, 24, kHkSpeakClear),
+        makeLabel(L"Translate action:", x, y + 110, 180, kReadActionLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 106, 300, 220, kReadAction),
+        makeLabel(L"Rewrite action:", x, y + 144, 180, kRewriteActionLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 140, 300, 220, kRewriteAction),
+        make(L"BUTTON", L"Restore defaults", WS_TABSTOP | BS_PUSHBUTTON, x, y + 184, 120, 28, kHkRestoreDefaults),
+        make(L"BUTTON", L"Verify shortcuts", WS_TABSTOP | BS_PUSHBUTTON, x + 130, y + 184, 120, 28, kHkVerify),
+        makeLabel(L"Changes apply immediately. Keep at least one shortcut; configured shortcuts must be different. "
+                  L"Press the read-aloud shortcut again to stop.",
+                  x, y + 224, w, kHkNote),
     };
     g.pages[3].insert(g.pages[3].end(), controls.begin(), controls.end());
     }
     SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
     SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, hotkeyToControl(s.rewriteShortcut), 0);
+    SendMessageW(ctrl(kHkSpeak), HKM_SETHOTKEY, hotkeyToControl(s.speakShortcut), 0);
     CheckDlgButton(g.hwnd, kReadWin, s.readShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(g.hwnd, kRewriteWin, s.rewriteShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(g.hwnd, kSpeakWin, s.speakShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
     updateShortcutControls();
+    SetWindowPos(ctrl(kHkNote), nullptr, px(x), px(y + 224), px(w), px(40), SWP_NOZORDER);
     fillShortcutActionCombo(ctrl(kReadAction), s.readShortcutAction);
     fillShortcutActionCombo(ctrl(kRewriteAction), s.rewriteShortcutAction);
 
@@ -645,6 +774,20 @@ void buildPages() {
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 84, 230, 200, kReadStyle),
         makeLabel(L"Rewrite style:", x, y + 121, 130, kRewriteStyleLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 118, 230, 200, kRewriteStyle),
+        makeLabel(L"READ ALOUD", x, y + 170, w, -1, true),
+        makeLabel(L"Speed:", x, y + 199, 130, kSpeechRateLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 196, 120, 200, kSpeechRate),
+        makeLabel(L"Native voice:", x, y + 233, 130, kNativeVoiceLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + 150, y + 230, 300, 240, kNativeVoice),
+        make(L"BUTTON", L"Preview", WS_TABSTOP | BS_PUSHBUTTON, x + 460, y + 229, 80, 26, kNativeVoicePreview),
+        makeLabel(L"Foreign voice:", x, y + 267, 130, kForeignVoiceLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + 150, y + 264, 300, 240, kForeignVoice),
+        make(L"BUTTON", L"Preview", WS_TABSTOP | BS_PUSHBUTTON, x + 460, y + 263, 80, 26, kForeignVoicePreview),
+        make(L"BUTTON", L"Read the translation aloud when it finishes", WS_TABSTOP | BS_AUTOCHECKBOX,
+             x, y + 304, w, 22, kAutoSpeak),
+        makeLabel(L"Uses Windows voices offline — text never leaves this PC. "
+                  L"Add voices in Windows Settings → Time & language → Speech.",
+                  x, y + 334, w, kSpeechHint),
     };
     g.pages[4].insert(g.pages[4].end(), controls.begin(), controls.end());
     }
@@ -657,6 +800,21 @@ void buildPages() {
     CheckDlgButton(g.hwnd, kPreview, s.rewritePreview ? BST_CHECKED : BST_UNCHECKED);
     fillStyleCombo(ctrl(kReadStyle), s.readStyle);
     fillStyleCombo(ctrl(kRewriteStyle), s.rewriteStyle);
+    {
+        HWND rate = ctrl(kSpeechRate);
+        int selected = 2;
+        for (size_t i = 0; i < std::size(speech::kRates); ++i) {
+            wchar_t label[16];
+            swprintf_s(label, L"%gx", speech::kRates[i]);
+            SendMessageW(rate, CB_ADDSTRING, 0, (LPARAM)label);
+            if (std::abs(speech::kRates[i] - s.speechRate) < 0.01) selected = (int)i;
+        }
+        SendMessageW(rate, CB_SETCURSEL, selected, 0);
+    }
+    speech::Service::shared().refreshVoices();  // 用户可能刚装了新语音
+    fillVoiceCombos();
+    CheckDlgButton(g.hwnd, kAutoSpeak, s.autoSpeakTranslation ? BST_CHECKED : BST_UNCHECKED);
+    SetWindowPos(ctrl(kSpeechHint), nullptr, px(x), px(y + 334), px(w), px(40), SWP_NOZORDER);
 
     // --- 5 Skip Apps ---
     y = 82;
@@ -869,6 +1027,7 @@ void onCommand(int id, int code) {
         s.nativeLanguage = comboLanguage(ctrl(kNative));
         fillDirectionCombo(ctrl(kReadDir), s.readDirection);
         fillDirectionCombo(ctrl(kRewriteDir), s.rewriteDirection);
+        fillVoiceCombos();
         updateLangWarn();
         break;
     case kForeign:
@@ -876,6 +1035,7 @@ void onCommand(int id, int code) {
         s.foreignLanguage = comboLanguage(ctrl(kForeign));
         fillDirectionCombo(ctrl(kReadDir), s.readDirection);
         fillDirectionCombo(ctrl(kRewriteDir), s.rewriteDirection);
+        fillVoiceCombos();
         updateLangWarn();
         break;
     case kReadDir:
@@ -887,100 +1047,6 @@ void onCommand(int id, int code) {
         s.rewriteDirection = (TranslationDirection)SendMessageW(ctrl(kRewriteDir), CB_GETCURSEL, 0, 0);
         break;
 
-    case kHkRead:
-        if (code != EN_CHANGE) return;
-        {
-            Hotkey hk = hotkeyFromControl((WORD)SendMessageW(ctrl(kHkRead), HKM_GETHOTKEY, 0, 0));
-            if (hk.vk == 0) {
-                s.readShortcut = {0, 0};
-                CheckDlgButton(g.hwnd, kReadWin, BST_UNCHECKED);
-                updateShortcutControls();
-                reapply = true;
-                break;
-            }
-            if (IsDlgButtonChecked(g.hwnd, kReadWin) == BST_CHECKED) hk.modifiers |= MOD_WIN;
-            if (s.rewriteShortcut.isConfigured() && hk == s.rewriteShortcut) {
-                MessageBoxW(g.hwnd, L"Translate and rewrite must use different shortcuts.",
-                            L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
-                SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
-                return;
-            }
-            s.readShortcut = hk;
-            updateShortcutControls();
-            reapply = true;
-        }
-        break;
-    case kHkRewrite:
-        if (code != EN_CHANGE) return;
-        {
-            Hotkey hk = hotkeyFromControl((WORD)SendMessageW(ctrl(kHkRewrite), HKM_GETHOTKEY, 0, 0));
-            if (hk.vk == 0) {
-                s.rewriteShortcut = {0, 0};
-                CheckDlgButton(g.hwnd, kRewriteWin, BST_UNCHECKED);
-                updateShortcutControls();
-                reapply = true;
-                break;
-            }
-            if (IsDlgButtonChecked(g.hwnd, kRewriteWin) == BST_CHECKED) hk.modifiers |= MOD_WIN;
-            if (s.readShortcut.isConfigured() && hk == s.readShortcut) {
-                MessageBoxW(g.hwnd, L"Translate and rewrite must use different shortcuts.",
-                            L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
-                SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, hotkeyToControl(s.rewriteShortcut), 0);
-                return;
-            }
-            s.rewriteShortcut = hk;
-            updateShortcutControls();
-            reapply = true;
-        }
-        break;
-    case kReadWin:
-        if (!s.readShortcut.isConfigured()) {
-            CheckDlgButton(g.hwnd, kReadWin, BST_UNCHECKED);
-            return;
-        }
-        if (IsDlgButtonChecked(g.hwnd, kReadWin) == BST_CHECKED) s.readShortcut.modifiers |= MOD_WIN;
-        else s.readShortcut.modifiers &= ~MOD_WIN;
-        if (s.rewriteShortcut.isConfigured() && s.readShortcut == s.rewriteShortcut) {
-            MessageBoxW(g.hwnd, L"Translate and rewrite must use different shortcuts.",
-                        L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
-            s.readShortcut.modifiers ^= MOD_WIN;
-            CheckDlgButton(g.hwnd, kReadWin,
-                           s.readShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
-            return;
-        }
-        reapply = true;
-        break;
-    case kRewriteWin:
-        if (!s.rewriteShortcut.isConfigured()) {
-            CheckDlgButton(g.hwnd, kRewriteWin, BST_UNCHECKED);
-            return;
-        }
-        if (IsDlgButtonChecked(g.hwnd, kRewriteWin) == BST_CHECKED) s.rewriteShortcut.modifiers |= MOD_WIN;
-        else s.rewriteShortcut.modifiers &= ~MOD_WIN;
-        if (s.readShortcut.isConfigured() && s.readShortcut == s.rewriteShortcut) {
-            MessageBoxW(g.hwnd, L"Translate and rewrite must use different shortcuts.",
-                        L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
-            s.rewriteShortcut.modifiers ^= MOD_WIN;
-            CheckDlgButton(g.hwnd, kRewriteWin,
-                           s.rewriteShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
-            return;
-        }
-        reapply = true;
-        break;
-    case kHkReadClear:
-        s.readShortcut = {0, 0};
-        SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, 0, 0);
-        CheckDlgButton(g.hwnd, kReadWin, BST_UNCHECKED);
-        updateShortcutControls();
-        reapply = true;
-        break;
-    case kHkRewriteClear:
-        s.rewriteShortcut = {0, 0};
-        SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, 0, 0);
-        CheckDlgButton(g.hwnd, kRewriteWin, BST_UNCHECKED);
-        updateShortcutControls();
-        reapply = true;
-        break;
     case kReadAction:
         if (code != CBN_SELCHANGE) return;
         s.readShortcutAction = (ShortcutAction)SendMessageW(ctrl(kReadAction), CB_GETCURSEL, 0, 0);
@@ -992,12 +1058,15 @@ void onCommand(int id, int code) {
     case kHkRestoreDefaults:
         s.readShortcut = {MOD_ALT, 'D'};
         s.rewriteShortcut = {MOD_ALT, 'R'};
+        s.speakShortcut = {MOD_ALT, 'S'};
         s.readShortcutAction = ShortcutAction::SmartPopup;
         s.rewriteShortcutAction = ShortcutAction::SmartReplace;
         SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
         SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, hotkeyToControl(s.rewriteShortcut), 0);
+        SendMessageW(ctrl(kHkSpeak), HKM_SETHOTKEY, hotkeyToControl(s.speakShortcut), 0);
         CheckDlgButton(g.hwnd, kReadWin, BST_UNCHECKED);
         CheckDlgButton(g.hwnd, kRewriteWin, BST_UNCHECKED);
+        CheckDlgButton(g.hwnd, kSpeakWin, BST_UNCHECKED);
         fillShortcutActionCombo(ctrl(kReadAction), s.readShortcutAction);
         fillShortcutActionCombo(ctrl(kRewriteAction), s.rewriteShortcutAction);
         updateShortcutControls();
@@ -1009,7 +1078,8 @@ void onCommand(int id, int code) {
         updateFirstRunCompletion();
         MessageBoxW(g.hwnd,
                     g.shortcutsReady ? L"Every configured shortcut is registered and ready."
-                                     : (!s.readShortcut.isConfigured() && !s.rewriteShortcut.isConfigured()
+                                     : (!s.readShortcut.isConfigured() && !s.rewriteShortcut.isConfigured() &&
+                                        !s.speakShortcut.isConfigured()
                                         ? L"Set at least one shortcut so TypeTide can be triggered from the keyboard."
                                         : L"One or more shortcuts are unavailable. Choose a different combination."),
                     L"TypeTide — shortcut verification",
@@ -1032,6 +1102,32 @@ void onCommand(int id, int code) {
     case kRewriteStyle:
         if (code != CBN_SELCHANGE) return;
         s.rewriteStyle = comboStyle(ctrl(kRewriteStyle));
+        break;
+    case kSpeechRate: {
+        if (code != CBN_SELCHANGE) return;
+        const int idx = (int)SendMessageW(ctrl(kSpeechRate), CB_GETCURSEL, 0, 0);
+        if (idx < 0 || idx >= (int)std::size(speech::kRates)) return;
+        s.speechRate = speech::kRates[idx];
+        break;
+    }
+    case kNativeVoice:
+        if (code != CBN_SELCHANGE) return;
+        storeVoiceChoice(kNativeVoice, s.nativeLanguage, g.nativeVoiceIds);
+        break;
+    case kForeignVoice:
+        if (code != CBN_SELCHANGE) return;
+        storeVoiceChoice(kForeignVoice, s.foreignLanguage, g.foreignVoiceIds);
+        break;
+    case kNativeVoicePreview:
+        previewVoice(s.nativeLanguage);
+        save = false;
+        break;
+    case kForeignVoicePreview:
+        previewVoice(s.foreignLanguage);
+        save = false;
+        break;
+    case kAutoSpeak:
+        s.autoSpeakTranslation = IsDlgButtonChecked(g.hwnd, kAutoSpeak) == BST_CHECKED;
         break;
 
     case kSkipAdd: {
@@ -1077,7 +1173,11 @@ void onCommand(int id, int code) {
         break;
 
     default:
-        return;
+        // 三个快捷键行（HOTKEY / Win / Clear）
+        if (handleShortcutRow(id, code) != RowResult::Changed) return;
+        updateShortcutControls();
+        reapply = true;
+        break;
     }
 
     if (save) {

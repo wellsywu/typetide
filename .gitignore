@@ -48,3 +48,30 @@ fastlane/screenshots/**/*.png
 fastlane/test_output
 # Secrets
 .env
+.env.*
+!.env.template
+*.p12
+*.cer
+*.mobileprovision
+
+# Logs / crash dumps / test results
+*.log
+*.dmp
+*.xcresult
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.code-workspace
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local agent settings
+.claude/settings.local.json

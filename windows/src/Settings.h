@@ -5,6 +5,7 @@
 #pragma once
 #include <windows.h>
 #include "Language.h"
+#include <map>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,7 @@ struct Settings {
     Hotkey rewriteShortcut{MOD_ALT, 'R'};
     ShortcutAction readShortcutAction = ShortcutAction::SmartPopup;
     ShortcutAction rewriteShortcutAction = ShortcutAction::SmartReplace;
+    Hotkey speakShortcut{MOD_ALT, 'S'};  // 朗读选中文字（再按一次停止）
 
     // 行为
     SelectionTrigger selectionTrigger = SelectionTrigger::None;
@@ -68,11 +70,19 @@ struct Settings {
     RewriteStyle readStyle = RewriteStyle::Faithful;
     RewriteStyle rewriteStyle = RewriteStyle::Faithful;
 
+    // 朗读
+    double speechRate = 1.0;               // 0.5–2.0 倍速
+    bool autoSpeakTranslation = false;     // 翻译完成后自动朗读译文
+    std::map<std::string, std::wstring> speechVoices;  // 语言代码 → 音色 id（缺省 = 自动）
+
     // 跳过的应用（exe 名，不区分大小写，可不带 .exe）
     std::vector<std::wstring> skipApps;
 
     bool hasCompletedFirstLaunch = false;
     long long lastUpdateCheck = 0;  // Unix 秒
+
+    /// 已配置的快捷键（翻译 / 改写 / 朗读）是否有重复
+    bool hasDuplicateShortcuts() const;
 
     // --- 持久化 ---
     static Settings& shared();

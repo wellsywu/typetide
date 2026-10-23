@@ -28,6 +28,8 @@ add_executable(TypeTide WIN32
     src/SelectionMonitor.cpp
     src/TrayIcon.cpp
     src/SettingsWindow.cpp
+    src/Speech.cpp
+    src/SapiSpeech.cpp
     src/LaunchAtLogin.cpp
     src/UpdateChecker.cpp
     src/SelfTest.cpp
@@ -48,5 +50,5 @@ endif()
 target_link_libraries(TypeTide PRIVATE
     user32 gdi32 shell32 ole32 oleaut32 uuid comctl32
     winhttp uiautomationcore dwmapi advapi32 shlwapi uxtheme dbghelp
-    comdlg32 bcrypt ws2_32
+    comdlg32 bcrypt ws2_32 sapi
 )

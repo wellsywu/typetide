@@ -20,6 +20,8 @@ build\TypeTide.exe --selftest
   must capture, stream, replace, and restore the original clipboard.
 - With a real configured backend, `--selftest-translate` passes twice; the
   second result must match the cached first result.
+- `build\TypeTide.exe --selftest-speech` lists system voices per language and
+  speaks an English and a Chinese sample to completion (audible).
 - Prepare the bundled runtime with `scripts\prepare-llama-runtime.ps1`, then
   run `build\TypeTide.exe --selftest-builtin` for the opt-in 2.49 GB download
   and bidirectional offline inference gate.
@@ -29,7 +31,8 @@ build\TypeTide.exe --selftest
 - Fresh launch stays in first-run mode until **Test connection** succeeds and
   **Verify shortcuts** confirms at least one configured shortcut and every
   configured shortcut is registered.
-- Defaults are `Alt+D` (smart popup) and `Alt+R` (smart replace). Exercise all
+- Defaults are `Alt+D` (smart popup), `Alt+R` (smart replace) and `Alt+S`
+  (read selection aloud). Exercise all
   six action choices: smart/native/foreign × popup/replace, plus at least one
   combination that includes the Windows key.
 - Assign the same combination to both shortcuts: the UI rejects it. Reserve a
@@ -51,6 +54,13 @@ build\TypeTide.exe --selftest
   key, app name, or clipboard content, then clear it successfully.
 - Enable an excluded executable and confirm shortcuts/selection triggers do
   nothing there. Toggle launch at login and verify the HKCU Run entry behavior.
+- Read aloud: popup **Listen** reads the finished translation and toggles to
+  **Stop**; Escape, click-outside, retargeting the language, or a new
+  translation stops it. `Alt+S` reads the current selection and a second press
+  stops it. With **Read the translation aloud when it finishes** on, playback
+  starts automatically. A language with no installed voice (e.g. Bengali)
+  shows the install hint instead of failing silently. Change speed and voice in
+  Behavior, use **Preview**, and confirm OneCore voices are listed.
 - Restart Explorer and confirm the tray icon returns. Suspend/resume and repeat
   both shortcuts to catch low-level hook removal.
 - Install with `TypeTide-Setup-x.y.z.exe`, launch, upgrade over it, uninstall,

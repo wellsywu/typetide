@@ -137,6 +137,7 @@ enum RewriteStyle: String, CaseIterable, Identifiable {
 enum AppSettings {
     static let defaultReadShortcut = KeyboardShortcutPreference(keyCode: 2, modifiers: [.option])
     static let defaultRewriteShortcut = KeyboardShortcutPreference(keyCode: 15, modifiers: [.option])
+    static let defaultSpeakShortcut = KeyboardShortcutPreference(keyCode: 1, modifiers: [.option])
 
     enum Keys {
         static let enabled = "isTypeTideEnabled"
@@ -156,6 +157,7 @@ enum AppSettings {
         static let rewriteShortcut = "rewriteShortcut"
         static let readShortcutAction = "readShortcutAction"
         static let rewriteShortcutAction = "rewriteShortcutAction"
+        static let speakShortcut = "speakShortcut"
 
         // 翻译方向（读 / 写 各自独立；默认 auto 双向）
         static let readDirection = "readDirection"
@@ -166,6 +168,12 @@ enum AppSettings {
         static let rewritePreview = "rewritePreview"
         static let rewriteStyle = "rewriteStyle"
         static let skipApps = "appSkipList"
+
+        // 朗读
+        static let speechEngine = "speechEngine"
+        static let speechRate = "speechRate"
+        static let speechVoices = "speechVoices"
+        static let autoSpeakTranslation = "autoSpeakTranslation"
         static let hasCompletedFirstLaunch = "hasCompletedFirstLaunch"
     }
 
@@ -225,6 +233,10 @@ enum AppSettings {
         get { shortcut(forKey: Keys.rewriteShortcut, defaultValue: defaultRewriteShortcut) } // ⌥R
         set { saveShortcut(newValue, forKey: Keys.rewriteShortcut) }
     }
+    static var speakShortcut: KeyboardShortcutPreference? {
+        get { shortcut(forKey: Keys.speakShortcut, defaultValue: defaultSpeakShortcut) }      // ⌥S
+        set { saveShortcut(newValue, forKey: Keys.speakShortcut) }
+    }
     static var readShortcutAction: ShortcutAction {
         get { ShortcutAction(rawValue: d.string(forKey: Keys.readShortcutAction) ?? "") ?? .smartPopup }
         set { d.set(newValue.rawValue, forKey: Keys.readShortcutAction) }
@@ -257,6 +269,29 @@ enum AppSettings {
         get { RewriteStyle(rawValue: d.string(forKey: Keys.rewriteStyle) ?? "") ?? .faithful }
         set { d.set(newValue.rawValue, forKey: Keys.rewriteStyle) }
     }
+    // MARK: 朗读
+    static var speechEngine: SpeechEngine {
+        get { SpeechEngine(rawValue: d.string(forKey: Keys.speechEngine) ?? "") ?? .system }
+        set { d.set(newValue.rawValue, forKey: Keys.speechEngine) }
+    }
+    /// 0.5–2.0 倍速
+    static var speechRate: Double {
+        get {
+            let rate = d.object(forKey: Keys.speechRate) as? Double ?? 1.0
+            return (0.5...2.0).contains(rate) ? rate : 1.0
+        }
+        set { d.set(newValue, forKey: Keys.speechRate) }
+    }
+    /// 语言代码 → 音色 id；缺省 = 自动选择
+    static var speechVoices: [String: String] {
+        get { d.dictionary(forKey: Keys.speechVoices) as? [String: String] ?? [:] }
+        set { d.set(newValue, forKey: Keys.speechVoices) }
+    }
+    static var autoSpeakTranslation: Bool {
+        get { d.bool(forKey: Keys.autoSpeakTranslation) }   // 默认 false
+        set { d.set(newValue, forKey: Keys.autoSpeakTranslation) }
+    }
+
     /// 跳过列表兼容现有逗号分隔存储；匹配应用名、bundle id 或 .app 名称。
     static var skipApps: [String] {
         d.string(forKey: Keys.skipApps)?

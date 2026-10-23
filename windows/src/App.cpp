@@ -7,6 +7,7 @@
 #include "SelectionMonitor.h"
 #include "Settings.h"
 #include "SettingsWindow.h"
+#include "Speech.h"
 #include "TextReplacer.h"
 #include "Translator.h"
 #include "UpdateChecker.h"
@@ -20,8 +21,23 @@
 namespace {
 constexpr int kReadHotkeyId = 1;
 constexpr int kRewriteHotkeyId = 2;
+constexpr int kSpeakHotkeyId = 3;
 // 超过这个长度不翻译：LLM 又慢又贵，弹窗也展示不下
 constexpr size_t kMaxInputChars = 5000;
+
+/// 前台是否终端窗口（Windows Terminal / 经典控制台）
+bool foregroundIsTerminal() {
+    wchar_t cls[64]{};
+    HWND fg = GetForegroundWindow();
+    if (!fg || !GetClassNameW(fg, cls, (int)std::size(cls))) return false;
+    return wcscmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0 || wcscmp(cls, L"ConsoleWindowClass") == 0;
+}
+
+/// 弹窗关闭 / 改目标语言时只停弹窗发起的朗读，快捷键朗读不受影响
+void stopPopupSpeech() {
+    speech::Service& sp = speech::Service::shared();
+    if (sp.isSpeaking() && sp.source() == speech::Source::Popup) sp.stop();
+}
 } // namespace
 
 App& App::shared() {
@@ -64,6 +80,13 @@ bool App::init(HINSTANCE inst) {
     // explorer.exe 重启后托盘图标会消失，收到 TaskbarCreated 时重挂
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
 
+    speech::Service& speaker = speech::Service::shared();
+    speaker.init(hwnd_, WM_APP_TTS_EVENT);
+    speaker.onStateChanged = [] {
+        const speech::Service& sp = speech::Service::shared();
+        PopupWindow::shared().setSpeaking(sp.isSpeaking() && sp.source() == speech::Source::Popup);
+    };
+
     applyEnabledState();
 
     // 首次启动：打开设置窗口，让用户立刻完成配置
@@ -84,53 +107,69 @@ bool App::init(HINSTANCE inst) {
 void App::applyEnabledState() {
     UnregisterHotKey(hwnd_, kReadHotkeyId);
     UnregisterHotKey(hwnd_, kRewriteHotkeyId);
+    UnregisterHotKey(hwnd_, kSpeakHotkeyId);
     SelectionMonitor::shared().stop();
     SelectionIcon::shared().hide();
     readShortcutRegistered_ = false;
     rewriteShortcutRegistered_ = false;
+    speakShortcutRegistered_ = false;
     shortcutsReady_ = false;
 
     const Settings& s = Settings::shared();
-    if (!s.enabled) return;
+    if (!s.enabled) {
+        speech::Service::shared().stop();
+        return;
+    }
 
-    if (s.readShortcut.isConfigured() && s.rewriteShortcut.isConfigured()
-        && s.readShortcut == s.rewriteShortcut) {
+    if (s.hasDuplicateShortcuts()) {
         diagnostics::Record("shortcutRegistration", "failure", {}, {}, "duplicate");
         if (!hotkeyWarningShown_) {
             hotkeyWarningShown_ = true;
             MessageBoxW(nullptr,
-                        L"Translate and rewrite must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
+                        L"Translate, rewrite and read aloud must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
                         L"TypeTide — duplicate shortcuts", MB_OK | MB_ICONWARNING);
         }
         return;
     }
 
-    const bool readConfigured = s.readShortcut.isConfigured();
-    const bool rewriteConfigured = s.rewriteShortcut.isConfigured();
-    bool ok1 = !readConfigured || RegisterHotKey(hwnd_, kReadHotkeyId,
-                                                 s.readShortcut.modifiers | MOD_NOREPEAT,
-                                                 s.readShortcut.vk);
-    bool ok2 = !rewriteConfigured || RegisterHotKey(hwnd_, kRewriteHotkeyId,
-                                                    s.rewriteShortcut.modifiers | MOD_NOREPEAT,
-                                                    s.rewriteShortcut.vk);
-    readShortcutRegistered_ = ok1;
-    rewriteShortcutRegistered_ = ok2;
-    shortcutsReady_ = (readConfigured || rewriteConfigured) && ok1 && ok2;
+    struct Slot {
+        int id;
+        const Hotkey& hotkey;
+        const wchar_t* label;
+        bool& registered;
+    };
+    Slot slots[] = {
+        {kReadHotkeyId, s.readShortcut, L"Translate selection", readShortcutRegistered_},
+        {kRewriteHotkeyId, s.rewriteShortcut, L"Rewrite & replace", rewriteShortcutRegistered_},
+        {kSpeakHotkeyId, s.speakShortcut, L"Read aloud", speakShortcutRegistered_},
+    };
+    bool anyConfigured = false, allRegistered = true;
+    std::wstring unavailable;
+    for (Slot& slot : slots) {
+        if (!slot.hotkey.isConfigured()) {
+            slot.registered = true;
+            continue;
+        }
+        anyConfigured = true;
+        slot.registered = RegisterHotKey(hwnd_, slot.id, slot.hotkey.modifiers | MOD_NOREPEAT,
+                                         slot.hotkey.vk) != FALSE;
+        if (!slot.registered) {
+            allRegistered = false;
+            if (!unavailable.empty()) unavailable += L"\n";
+            unavailable += std::wstring(slot.label) + L": " + slot.hotkey.displayString();
+        }
+    }
+    shortcutsReady_ = anyConfigured && allRegistered;
     diagnostics::Record("shortcutRegistration", shortcutsReady_ ? "success" : "failure",
-                        {}, {}, shortcutsReady_ ? "" :
-                                  (!readConfigured && !rewriteConfigured ? "notConfigured" : "unavailable"));
-    if ((!ok1 || !ok2) && !hotkeyWarningShown_) {
+                        {}, {}, shortcutsReady_ ? "" : (!anyConfigured ? "notConfigured" : "unavailable"));
+    if (!allRegistered && !hotkeyWarningShown_) {
         hotkeyWarningShown_ = true;
-        std::wstring unavailable;
-        if (readConfigured && !ok1) unavailable += L"Translate selection: " + s.readShortcut.displayString();
-        if (!ok1 && !ok2) unavailable += L"\n";
-        if (rewriteConfigured && !ok2) unavailable += L"Rewrite & replace: " + s.rewriteShortcut.displayString();
         std::wstring message = L"These shortcuts could not be registered:\n\n" + unavailable +
                                L"\n\nChoose different shortcuts in Settings → Shortcuts.";
         MessageBoxW(nullptr, message.c_str(),
                     L"TypeTide — shortcut unavailable", MB_OK | MB_ICONWARNING);
     }
-    if (ok1 && ok2) hotkeyWarningShown_ = false;
+    if (allRegistered) hotkeyWarningShown_ = false;
 
     setupSelectionTrigger();
 }
@@ -162,6 +201,7 @@ void App::quit() {
     SelectionIcon::shared().hide();
     SelectionMonitor::shared().stop();
     translator::CancelAll();
+    speech::Service::shared().stop();
     tray_.remove();
     // 直接结束进程：分离的工作线程（流式翻译/替换）不再有机会
     // 在静态对象析构后继续跑（那是退出崩溃的经典来源）。
@@ -280,6 +320,7 @@ void App::presentRead(const capture::Capture& cap, std::optional<Language> targe
     currentStyle_ = s.readStyle;
     currentReplaceSelectAll_ = false;
 
+    speech::Service::shared().stop();  // 新翻译开始，停止之前的朗读
     PopupWindow& popup = PopupWindow::shared();
     popup.show(cap.text, dir.to, anchor, /*showReplace=*/true);
     popup.onReplace = [this] {
@@ -291,6 +332,7 @@ void App::presentRead(const capture::Capture& cap, std::optional<Language> targe
     };
     popup.onRetarget = [this](Language newTarget) {
         translator::Cancel(currentReq_);
+        stopPopupSpeech();
         PopupWindow& p = PopupWindow::shared();
         p.setTarget(newTarget);
         p.resetForRetranslate();
@@ -301,7 +343,11 @@ void App::presentRead(const capture::Capture& cap, std::optional<Language> targe
         p.resetForRetranslate();
         startStream(currentText_, currentSource_, p.target(), currentStyle_);
     };
-    popup.onClosed = [this] { translator::Cancel(currentReq_); };
+    popup.onSpeak = [this] { speakPopupTranslation(true); };
+    popup.onClosed = [this] {
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+    };
 
     startStream(cap.text, dir.from, dir.to, s.readStyle);
 }
@@ -369,6 +415,7 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
         currentStyle_ = s.rewriteStyle;
         currentReplaceSelectAll_ = cap->isWholeField;
 
+        speech::Service::shared().stop();
         PopupWindow& popup = PopupWindow::shared();
         popup.show(cap->text, dir.to, anchor, /*showReplace=*/true);
         popup.onReplace = [this] {
@@ -380,6 +427,7 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
         };
         popup.onRetarget = [this](Language newTarget) {
             translator::Cancel(currentReq_);
+            stopPopupSpeech();
             PopupWindow& p = PopupWindow::shared();
             p.setTarget(newTarget);
             p.resetForRetranslate();
@@ -390,7 +438,11 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
             p.resetForRetranslate();
             startStream(currentText_, currentSource_, p.target(), currentStyle_);
         };
-        popup.onClosed = [this] { translator::Cancel(currentReq_); };
+        popup.onSpeak = [this] { speakPopupTranslation(true); };
+        popup.onClosed = [this] {
+            translator::Cancel(currentReq_);
+            stopPopupSpeech();
+        };
 
         startStream(cap->text, dir.from, dir.to, s.rewriteStyle);
     } else {
@@ -429,12 +481,76 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
     }
 }
 
+// ---------- 朗读 ----------
+
+void App::handleSpeak() {
+    const Settings& s = Settings::shared();
+    if (!s.enabled) return;
+    speech::Service& sp = speech::Service::shared();
+    if (sp.isSpeaking()) {  // 再按一次 = 停止
+        sp.stop();
+        return;
+    }
+    if (foregroundAppSkipped()) return;
+
+    // 取词与 handleRead 相同：UIA 主线程快路径，剪贴板兜底进工作线程
+    if (auto cap = capture::UIAReadSelection()) {
+        diagnostics::Record("selectionCapture", "success", {}, "uia", {}, -1, -1,
+                            (int)cap->text.size());
+        speakCaptured(*cap);
+        return;
+    }
+    HWND hwnd = hwnd_;
+    // 按键当下判断：失败时终端需要专门的提示（见 WM_APP_SPEAK_CAPTURED）
+    const bool terminal = foregroundIsTerminal();
+    std::thread([hwnd, terminal] {
+        auto copied = capture::ClipboardFallbackCopy();
+        capture::Capture* cap = nullptr;
+        if (copied) {
+            diagnostics::Record("selectionCapture", "success", {}, "clipboardFallback", {}, -1, -1,
+                                (int)copied->size());
+            cap = new capture::Capture;
+            cap->text = *copied;
+            cap->anchor = capture::CursorAnchor();
+            cap->hasAnchor = true;
+        }
+        else diagnostics::Record("selectionCapture", "failure", {}, {}, terminal ? "terminal" : "");
+        if (!PostMessageW(hwnd, WM_APP_SPEAK_CAPTURED, terminal ? 1 : 0, (LPARAM)cap)) delete cap;
+    }).detach();
+}
+
+void App::speakCaptured(const capture::Capture& cap) {
+    if (rejectIfTooLong(cap)) return;
+    const std::optional<Language> language = lang::Detect(cap.text);
+    std::wstring error;
+    if (!speech::Service::shared().speak(cap.text, language, speech::Source::Shortcut, &error)) {
+        RECT anchor = cap.hasAnchor ? cap.anchor : capture::CursorAnchor();
+        showErrorPopup(cap.text.substr(0, 80), language.value_or(Settings::shared().nativeLanguage),
+                       anchor, error);
+    }
+}
+
+void App::speakPopupTranslation(bool toggle) {
+    speech::Service& sp = speech::Service::shared();
+    if (sp.isSpeaking() && sp.source() == speech::Source::Popup) {
+        if (toggle) sp.stop();
+        return;
+    }
+    PopupWindow& popup = PopupWindow::shared();
+    if (!popup.isVisible()) return;
+    std::wstring error;
+    popup.setNotice({});
+    if (!sp.speak(popup.translation(), popup.target(), speech::Source::Popup, &error))
+        popup.setNotice(error);
+}
+
 void App::showErrorPopup(const std::wstring& original, Language target, RECT anchor, const std::wstring& error) {
     PopupWindow& popup = PopupWindow::shared();
     popup.show(original, target, anchor, /*showReplace=*/false);
     popup.onReplace = nullptr;
     popup.onRetarget = nullptr;
     popup.onRetry = nullptr;
+    popup.onSpeak = nullptr;
     popup.onClosed = nullptr;
     popup.setError(error);
 }
@@ -446,6 +562,7 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_HOTKEY:
         if (wp == kReadHotkeyId) performShortcutAction(Settings::shared().readShortcutAction);
         else if (wp == kRewriteHotkeyId) performShortcutAction(Settings::shared().rewriteShortcutAction);
+        else if (wp == kSpeakHotkeyId) handleSpeak();
         return 0;
 
     case WM_APP_TRAY: {
@@ -472,10 +589,35 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 PopupWindow::shared().setError(done->error);
             else if (util::Trim(PopupWindow::shared().translation()).empty())
                 PopupWindow::shared().setError(L"No translation returned");
-            else
+            else {
                 PopupWindow::shared().finishTranslation();
+                if (Settings::shared().autoSpeakTranslation) speakPopupTranslation(false);
+            }
         }
         delete done;
+        return 0;
+    }
+
+    case WM_APP_TTS_EVENT:
+        speech::Service::shared().handleNotify();
+        return 0;
+
+    case WM_APP_SPEAK_CAPTURED: {
+        auto* cap = (capture::Capture*)lp;
+        if (cap) {
+            speakCaptured(*cap);
+            delete cap;
+        } else if (wp) {
+            // 终端程序（如 Claude Code）开启鼠标模式后，高亮是程序自己画的，
+            // 终端本身没有选区，UIA 与 Ctrl+C 都拿不到；Shift+拖动才是终端原生选区。
+            showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
+                           L"Couldn't read selected text. Terminal apps that capture the mouse (such as "
+                           L"Claude Code) draw their own highlight, which Windows can't see. Hold Shift while "
+                           L"dragging to make a terminal selection, then press the read-aloud shortcut once.");
+        } else {
+            showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
+                           L"Couldn't read selected text. Select some text, then press the read-aloud shortcut again.");
+        }
         return 0;
     }
 

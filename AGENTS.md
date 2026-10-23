@@ -5,10 +5,11 @@ System-wide **AI translation + inline rewrite**, native on two platforms:
 - `macos/` — SwiftUI menu-bar app (Xcode project)
 - `windows/` — Win32 C++20 tray app (CMake, no third-party deps)
 
-Both do the same two things:
+Both do the same things:
 
 - **Read**: select text → shortcut / floating icon / auto → translation popup.
 - **Write**: type in native language → shortcut → translated & replaced in place.
+- **Speak**: popup Listen / auto-speak after translation / read-aloud shortcut (toggle) → offline system TTS.
 
 ## Shared architecture
 
@@ -26,6 +27,7 @@ pair, per-shortcut direction (auto-detect or fixed), 4 rewrite styles.
 
 - `Core/` — `SelectionCapture` (AX `kAXSelectedText` + synthetic-⌘C fallback, restores clipboard), `TextReplacer` (synthetic paste, undo-safe), `TriggerController` (orchestrates read/write), `SelectionMonitor` (global mouse-up → AX selection), `PopupPositioner`, `Keyboard`, `Pasteboard`, `AccessibilityPermission`, `LaunchAtLogin`.
 - `Translation/` — `TranslationProvider` protocol; `LocalTranslationProvider` (MLX, faithful translation), `BuiltInModelManager` (pinned and verified downloads), `OllamaProvider`, `OpenAIProvider` (SSE); `TranslationService` (routing + cache + style); `TranslationCache`; `OllamaModelResolver` (auto-pick installed model).
+- `Speech/` — `SpeechService` (voice choice, state, diagnostics) → `SpeechProvider` protocol; `SystemSpeechProvider` (AVSpeechSynthesizer); `SpeechVoiceSelector` (pure, shared contract with Windows). Add cloud TTS as another provider.
 - `UI/` — `TranslationPopupView` + `PopupController`, `SelectionIconWindow`.
 - `Config/` — `AppSettings` (single source of truth, UserDefaults-backed), `LanguageConfig`.
 - `Services/` — `GlobalShortcutCenter` (Carbon, multi-hotkey), `UpdateChecker`, `SystemServiceProvider`.
@@ -58,7 +60,8 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 - `src/Translator.*` — provider interface; Ollama NDJSON + OpenAI SSE streaming over WinHTTP; in-memory LRU cache. Ollama requests send `"think": false` (retry without on 400) — thinking models (qwen3 family) otherwise stall for minutes on hidden reasoning.
 - `src/OllamaModels.*` — `/api/tags` model list (settings dropdown) + auto-replace an uninstalled configured model at startup.
 - `src/Language.*` — 10 languages, prompts, detection (script ranges + Latin stopword scoring).
-- `src/PopupWindow.*` — streaming translation popup (Copy / Replace, Esc / click-outside dismiss).
+- `src/PopupWindow.*` — streaming translation popup (Listen / Copy / Replace, Esc / click-outside dismiss).
+- `src/Speech.*` / `src/SapiSpeech.cpp` — read aloud: `speech::Service` → `speech::Provider`; SAPI 5 (Desktop + OneCore voices), async with `WM_APP_TTS_EVENT` notifications, `SPF_IS_NOT_XML` always. `TypeTide.exe --selftest-speech` speaks a real sample.
 - `src/SelectionIcon.*` / `src/SelectionMonitor.*` — floating icon & auto-translate triggers (WH_MOUSE_LL).
 - `src/SettingsWindow.*` — native settings dialog (tabs: General, Backend, Language, Shortcuts, Behavior, About).
 - `src/Settings.*` — JSON settings at `%APPDATA%\TypeTide\settings.json`.

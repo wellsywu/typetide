@@ -70,4 +70,36 @@ final class SharedContractTests: XCTestCase {
             for marker in item.forbidden { XCTAssertFalse(prompt.contains(marker), marker) }
         }
     }
+
+    private struct SpeechContracts: Decodable {
+        struct Voice: Decodable { let id: String; let locale: String; let quality: Int }
+        struct Selection: Decodable {
+            let name: String
+            let language: String
+            let preferred: String
+            let voices: [Voice]
+            let expected: String?
+        }
+        let speechLocales: [String: String]
+        let voiceSelection: [Selection]
+    }
+
+    func testSharedSpeechContracts() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let root = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("contracts/translation-contracts.json"))
+        let contracts = try JSONDecoder().decode(SpeechContracts.self, from: data)
+
+        XCTAssertEqual(contracts.speechLocales.count, Language.allCases.count)
+        for (code, locale) in contracts.speechLocales {
+            let language = try XCTUnwrap(Language(rawValue: code))
+            XCTAssertEqual(SpeechVoiceSelector.preferredLocale(for: language), locale, code)
+        }
+        for item in contracts.voiceSelection {
+            let language = try XCTUnwrap(Language(rawValue: item.language))
+            let voices = item.voices.map { SpeechVoice(id: $0.id, name: $0.id, locale: $0.locale, quality: $0.quality) }
+            let chosen = SpeechVoiceSelector.select(from: voices, language: language, preferredID: item.preferred)
+            XCTAssertEqual(chosen?.id, item.expected, item.name)
+        }
+    }
 }

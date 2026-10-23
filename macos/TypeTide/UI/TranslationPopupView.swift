@@ -26,6 +26,10 @@ final class TranslationPopupModel: ObservableObject {
     @Published private(set) var tidePhase: TidePhase = .waiting
     /// 当前目标语言（弹窗顶部可改选，触发 onRetarget 重新翻译）
     @Published var targetLanguage: Language
+    /// 正在朗读弹窗译文（Listen ⇄ Stop）
+    @Published var isSpeaking = false
+    /// 按钮上方的一行提示（例如没有可用音色）
+    @Published var notice: String?
 
     /// 复制译文
     var onCopy: (() -> Void)?
@@ -35,6 +39,8 @@ final class TranslationPopupModel: ObservableObject {
     var onRetarget: ((Language) -> Void)?
     /// 翻译失败后重试当前请求
     var onRetry: (() -> Void)?
+    /// 朗读 / 停止朗读译文（为 nil 时不显示）
+    var onSpeak: (() -> Void)?
     /// 弹窗关闭时取消仍在进行的请求
     var onDismiss: (() -> Void)?
 
@@ -47,6 +53,7 @@ final class TranslationPopupModel: ObservableObject {
         translation = ""
         isLoading = true
         errorText = nil
+        notice = nil
         tidePhase = .waiting
     }
 
@@ -156,6 +163,11 @@ struct TranslationPopupView: View {
         .fixedSize()
     }
 
+    /// 译文完整后才允许朗读（流式输出中途不读半句）
+    private var canSpeak: Bool {
+        model.tidePhase == .settling || model.tidePhase == .complete
+    }
+
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -187,9 +199,28 @@ struct TranslationPopupView: View {
                 .frame(maxHeight: 260)
             }
 
+            if let notice = model.notice, model.errorText == nil {
+                Label(notice, systemImage: "speaker.slash.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(TypeTideTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if !model.translation.isEmpty && model.errorText == nil {
                 HStack(spacing: 10) {
                     Spacer()
+                    if model.onSpeak != nil && canSpeak {
+                        Button {
+                            model.onSpeak?()
+                        } label: {
+                            Label(model.isSpeaking ? "Stop" : "Listen",
+                                  systemImage: model.isSpeaking ? "stop.fill" : "speaker.wave.2")
+                                .font(.system(size: 12))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityHint("Reads the translation aloud with a system voice")
+                    }
                     Button {
                         model.onCopy?()
                         copied = true

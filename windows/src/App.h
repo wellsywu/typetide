@@ -22,6 +22,8 @@ constexpr UINT WM_APP_OPEN_SETTINGS = WM_APP + 6;
 constexpr UINT WM_APP_MODELS = WM_APP + 7;          // lParam=std::vector<std::wstring>*（接收方释放）
 constexpr UINT WM_APP_READ_CAPTURED = WM_APP + 8;   // lParam=capture::Capture*（可空；接收方释放）
 constexpr UINT WM_APP_REWRITE_CAPTURED = WM_APP + 9;// 同上
+constexpr UINT WM_APP_TTS_EVENT = WM_APP + 10;      // SAPI 朗读事件通知
+constexpr UINT WM_APP_SPEAK_CAPTURED = WM_APP + 11; // wParam=1 前台是终端；lParam=capture::Capture*（可空；接收方释放）
 
 constexpr wchar_t kAppWindowClass[] = L"TypeTideApp";
 
@@ -66,6 +68,11 @@ private:
     void handleRewrite(std::optional<Language> targetOverride = std::nullopt);
     void presentRead(const capture::Capture& cap, std::optional<Language> targetOverride = std::nullopt);
     void proceedRewrite(const capture::Capture& cap, std::optional<Language> targetOverride = std::nullopt);
+    /// 朗读快捷键：正在读则停止，否则取词并朗读（不弹窗）
+    void handleSpeak();
+    void speakCaptured(const capture::Capture& cap);
+    /// 弹窗 Listen 按钮（toggle=true，正在读则停止）/ 自动朗读：朗读当前译文
+    void speakPopupTranslation(bool toggle);
     /// 超长输入直接弹错误提示（LLM 又慢又贵，弹窗也放不下）；返回 true = 已拦截
     bool rejectIfTooLong(const capture::Capture& cap);
     Direction resolveDirection(const std::wstring& text, TranslationDirection mode, bool isWrite) const;
@@ -85,6 +92,7 @@ private:
     bool hotkeyWarningShown_ = false;
     bool readShortcutRegistered_ = false;
     bool rewriteShortcutRegistered_ = false;
+    bool speakShortcutRegistered_ = false;
     bool shortcutsReady_ = false;
     UINT taskbarCreatedMsg_ = 0;   // explorer 重启后重挂托盘图标
 };

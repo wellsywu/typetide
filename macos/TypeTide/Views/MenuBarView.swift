@@ -27,6 +27,7 @@ struct MenuBarView: View {
 
         Text("\(AppSettings.readShortcutAction.displayName):  \(AppSettings.readShortcut?.displayString ?? "Not set")")
         Text("\(AppSettings.rewriteShortcutAction.displayName):  \(AppSettings.rewriteShortcut?.displayString ?? "Not set")")
+        Text("Read selection aloud:  \(AppSettings.speakShortcut?.displayString ?? "Not set")")
 
         Divider()
 

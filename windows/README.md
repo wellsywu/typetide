@@ -10,6 +10,7 @@ bundled llama.cpp CPU runtime powers the built-in model. No Electron.
 |---|---|---|
 | Read · translate selection | ⌥D → popup | Alt+D → popup |
 | Write · rewrite in place | ⌥R | Alt+R |
+| Read aloud (popup Listen · auto-speak · shortcut) | AVSpeechSynthesizer · ⌥S | SAPI 5 (Desktop + OneCore voices) · Alt+S |
 | Selection capture | AX API → clipboard fallback | UI Automation TextPattern → clipboard fallback |
 | Undo-safe replace | synthetic ⌘V | synthetic Ctrl+V |
 | Backends | Built-in TranslateGemma · Ollama · OpenAI-compatible | same |
@@ -38,23 +39,78 @@ key is stored in Windows Credential Manager; it is never written back to
 `settings.json`. Ollama models are preloaded at startup and kept warm for 10
 minutes to avoid cold-start delays.
 
-The shortcut editor supports Ctrl, Shift, Alt, and the Windows key. Each of the
-two shortcuts independently chooses smart/native/foreign direction and popup or
-in-place replacement. Either shortcut can be cleared; keep at least one configured
-for keyboard triggering. The Ollama picker also recommends an installed model size
+The shortcut editor supports Ctrl, Shift, Alt, and the Windows key. The translate
+and rewrite shortcuts each independently choose smart/native/foreign direction and
+popup or in-place replacement; the third shortcut reads the selection aloud. Any
+shortcut can be cleared; keep at least one configured for keyboard triggering. The Ollama picker also recommends an installed model size
 from the machine's physical memory; it never downloads or changes models by itself.
+
+## Read aloud
+
+Offline, using the voices Windows already has — selected text never leaves the PC.
+
+- **Popup** — when a translation finishes, click **🔊 Listen** (it turns into
+  **■ Stop**). Escape, clicking outside, changing the target language, or
+  starting a new translation stops playback.
+- **Shortcut** — select any text and press **Alt+S** to hear it in a voice that
+  matches its detected language; press **Alt+S** again to stop. No popup appears
+  unless something goes wrong.
+- **Auto-speak** — Settings → Behavior → *Read the translation aloud when it
+  finishes*.
+- **Voices & speed** — Settings → Behavior → **READ ALOUD**: speed (0.5×–2×), a
+  voice for your native and foreign language (*Automatic* picks the best match),
+  and **Preview**. Desktop and OneCore voices are both listed.
+- **Missing language** — if no voice is installed for a language (Bengali,
+  Hindi, Indonesian… are often absent), TypeTide says so. Add one in
+  **Windows Settings → Time & language → Language & region / Speech**, then
+  reopen TypeTide Settings.
 
 ## Build
 
-Requirements: Windows 10+, Visual Studio 2022+ (MSVC toolset, CMake, Ninja —
-all bundled with the "Desktop development with C++" workload).
+Requirements: Windows 10+, Visual Studio 2022+ / Build Tools (MSVC toolset,
+CMake, Ninja — all bundled with the "Desktop development with C++" workload).
+
+`cmake` and `cl` are **not** on the PATH of a plain PowerShell; load the VS
+developer environment first (or open *Developer PowerShell for VS* from the
+Start menu):
 
 ```powershell
-# from a VS Developer PowerShell / Command Prompt
+# plain PowerShell → VS developer environment (adjust the path to your VS edition/version)
+& "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64
+
 cd windows
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build          # → build\TypeTide.exe
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # first time only
+cmake --build build                                  # → build\TypeTide.exe
 ```
+
+Rebuilding after a code change:
+
+1. **Quit the running TypeTide first** (tray icon → *Quit TypeTide*). A running
+   `build\TypeTide.exe` is locked and linking fails with
+   `LNK1104: cannot open file 'TypeTide.exe'`. Because TypeTide is single-instance,
+   launching a new build while the old one runs only opens the old one's Settings.
+2. `cmake --build build`
+3. `build\TypeTide.exe --selftest` (should end with `all tests passed`), then start
+   `build\TypeTide.exe`.
+
+## Package (installer + portable zip)
+
+No VS environment needed — the script finds Visual Studio and Inno Setup itself.
+
+```powershell
+# one-time prerequisites
+winget install JRSoftware.InnoSetup          # Inno Setup 6 (ISCC.exe)
+windows\scripts\prepare-llama-runtime.ps1    # bundled llama.cpp CPU runtime → windows\build\llama
+
+# build Release exe + self-test gate + installer + zip (version comes from the root VERSION file)
+windows\scripts\build-release.ps1
+```
+
+Artifacts land in `windows\build\`: `TypeTide-Setup-x.y.z.exe` (per-user installer,
+no admin prompt) and `TypeTide-Windows-x.y.z.zip` (portable). Quit TypeTide before
+packaging for the same file-lock reason. To publish a GitHub release, bump the
+version with `scripts/bump-version.sh` and run `scripts/release-windows.ps1`
+(see the root README).
 
 The tray icon (`assets/app.ico`) is generated from the macOS icon set with
 `scripts\make-icon.ps1`.
@@ -68,6 +124,9 @@ build\TypeTide.exe --selftest
 
 # + a real streaming translation through the configured backend
 build\TypeTide.exe --selftest-translate
+
+# list system voices per language and speak an English + Chinese sample (audible)
+build\TypeTide.exe --selftest-speech
 ```
 
 End-to-end (drives the real app + a mock backend + a scratch editor window;
@@ -97,7 +156,9 @@ TextReplacer         clipboard paste replace (undo-safe), clipboard restored
 Translator           prompts · Ollama NDJSON · OpenAI SSE · LRU cache (worker threads)
 OllamaModels         /api/tags model list · auto-resolve · async preload/keep-alive
 Http                 WinHTTP streaming POST / GET
-PopupWindow          no-activate topmost popup: streaming text, Copy/Replace,
+Speech / SapiSpeech  read aloud: Service (voice choice, state, diagnostics) → Provider;
+                     SAPI 5 async, events via WM_APP_TTS_EVENT, SPF_IS_NOT_XML
+PopupWindow          no-activate topmost popup: streaming text, Listen/Copy/Replace,
                      retarget menu, Esc / click-outside dismiss, dark mode, DPI
 SelectionIcon        floating icon next to selection
 SelectionMonitor     WH_MOUSE_LL mouse-up → UIA selection (icon / auto trigger)
@@ -133,6 +194,19 @@ otherwise a 2-second translation silently burns minutes on hidden reasoning.
   at the cursor instead of the selection.
 - `RegisterHotKey` fails if another app owns the combo; TypeTide warns once and
   you can pick a different shortcut in Settings → Shortcuts.
+- **"Couldn't read selected text"** means both capture paths came back empty:
+  UIA found no selection *and* the synthetic Ctrl+C didn't change the clipboard
+  within ~400 ms. Typical causes: nothing is actually selected (focus moved);
+  the target runs **as administrator** (Windows blocks a normal-integrity app
+  from sending keys to / reading an elevated one); Ctrl+C isn't "copy" there
+  (consoles, Vim, games, some remote-desktop/VM windows); or the app copies too
+  slowly. **Terminal apps that capture the mouse** (Claude Code, tmux/vim with
+  mouse mode) draw their own highlight — the terminal itself has no selection,
+  so nothing can read it; **hold Shift while dragging** to make a real terminal
+  selection (TypeTide shows this tip when the failure happens in Windows
+  Terminal or a console). Check whether Alt+D fails in the same place; set `TYPETIDE_DEBUG=1`
+  and restart to see `UIAReadSelection` / `ClipboardFallbackCopy` lines in
+  `debug.log`.
 # Built-in offline translation
 
 On a fresh install, the Translation tab offers TranslateGemma 4B as the default backend.

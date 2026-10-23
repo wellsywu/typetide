@@ -58,7 +58,7 @@ enum ShortcutRegistrationStatus: Equatable {
         case .inactive: return "TypeTide is off"
         case .notConfigured: return "Not set"
         case .registered: return "Registered"
-        case .duplicate: return "Must be different from the other shortcut"
+        case .duplicate: return "Must be different from the other shortcuts"
         case .unavailable: return "Unavailable or already used by another app"
         }
     }
@@ -73,13 +73,26 @@ enum ShortcutConfiguration {
         return first == second
     }
 
+    /// 已配置的快捷键（翻译 / 改写 / 朗读）是否有重复
+    static func hasDuplicates(_ shortcuts: [KeyboardShortcutPreference?]) -> Bool {
+        let configured = shortcuts.compactMap { $0 }
+        for (index, shortcut) in configured.enumerated() where configured[(index + 1)...].contains(shortcut) {
+            return true
+        }
+        return false
+    }
+
     static func isReady(read: KeyboardShortcutPreference?,
                         readStatus: ShortcutRegistrationStatus,
                         rewrite: KeyboardShortcutPreference?,
                         rewriteStatus: ShortcutRegistrationStatus) -> Bool {
-        guard read != nil || rewrite != nil else { return false }
-        return (read == nil || readStatus.isSuccess)
-            && (rewrite == nil || rewriteStatus.isSuccess)
+        isReady([(read, readStatus), (rewrite, rewriteStatus)])
+    }
+
+    /// 至少配置了一个，且每个已配置的都注册成功
+    static func isReady(_ entries: [(KeyboardShortcutPreference?, ShortcutRegistrationStatus)]) -> Bool {
+        let configured = entries.filter { $0.0 != nil }
+        return !configured.isEmpty && configured.allSatisfy { $0.1.isSuccess }
     }
 }
 
