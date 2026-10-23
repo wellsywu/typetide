@@ -2,7 +2,7 @@
 //  ShortcutsSettingsView.swift
 //  TypeTide
 //
-//  快捷键设置：读·划词翻译 / 写·输入改写 / 朗读。
+//  快捷键设置：读·划词翻译 / 写·输入改写 / 解释 / 朗读。
 //
 
 import SwiftUI
@@ -12,14 +12,16 @@ struct ShortcutsSettingsView: View {
     @State private var readShortcut = AppSettings.readShortcut
     @State private var rewriteShortcut = AppSettings.rewriteShortcut
     @State private var speakShortcut = AppSettings.speakShortcut
+    @State private var explainShortcut = AppSettings.explainShortcut
     @State private var readStatus = TriggerController.shared.readShortcutStatus
     @State private var rewriteStatus = TriggerController.shared.rewriteShortcutStatus
     @State private var speakStatus = TriggerController.shared.speakShortcutStatus
+    @State private var explainStatus = TriggerController.shared.explainShortcutStatus
     @State private var validationMessage: String?
     @State private var readAction = AppSettings.readShortcutAction
     @State private var rewriteAction = AppSettings.rewriteShortcutAction
 
-    private enum Slot { case read, rewrite, speak }
+    private enum Slot { case read, rewrite, speak, explain }
 
     var body: some View {
         Form {
@@ -52,6 +54,12 @@ struct ShortcutsSettingsView: View {
                     apply(new, to: .speak)
                 }
                 SettingsNote(text: "Reads the selected text with a system voice. Press the shortcut again to stop.")
+                ShortcutRecorderRow(icon: "book.fill", color: .orange,
+                                    title: "Explain selection", shortcut: $explainShortcut,
+                                    status: explainStatus) { new in
+                    apply(new, to: .explain)
+                }
+                SettingsNote(text: "Explains the selected term in your native language with the model chosen in Explain settings.")
                 if let validationMessage {
                     SettingsNote(text: validationMessage, symbol: "exclamationmark.triangle.fill", tint: .orange)
                 }
@@ -76,16 +84,18 @@ struct ShortcutsSettingsView: View {
     private func apply(_ shortcut: KeyboardShortcutPreference?, to slot: Slot) {
         let others: [KeyboardShortcutPreference?]
         switch slot {
-        case .read: others = [rewriteShortcut, speakShortcut]
-        case .rewrite: others = [readShortcut, speakShortcut]
-        case .speak: others = [readShortcut, rewriteShortcut]
+        case .read: others = [rewriteShortcut, speakShortcut, explainShortcut]
+        case .rewrite: others = [readShortcut, speakShortcut, explainShortcut]
+        case .speak: others = [readShortcut, rewriteShortcut, explainShortcut]
+        case .explain: others = [readShortcut, rewriteShortcut, speakShortcut]
         }
         guard shortcut == nil || !others.contains(shortcut) else {
-            validationMessage = "Translate, rewrite and read aloud must use different shortcuts. The previous shortcut was kept."
+            validationMessage = "Translate, rewrite, explain and read aloud must use different shortcuts. The previous shortcut was kept."
             switch slot {
             case .read: readShortcut = AppSettings.readShortcut
             case .rewrite: rewriteShortcut = AppSettings.rewriteShortcut
             case .speak: speakShortcut = AppSettings.speakShortcut
+            case .explain: explainShortcut = AppSettings.explainShortcut
             }
             return
         }
@@ -100,6 +110,9 @@ struct ShortcutsSettingsView: View {
         case .speak:
             speakShortcut = shortcut
             AppSettings.speakShortcut = shortcut
+        case .explain:
+            explainShortcut = shortcut
+            AppSettings.explainShortcut = shortcut
         }
         verifyRegistration()
     }
@@ -109,7 +122,8 @@ struct ShortcutsSettingsView: View {
         readStatus = TriggerController.shared.readShortcutStatus
         rewriteStatus = TriggerController.shared.rewriteShortcutStatus
         speakStatus = TriggerController.shared.speakShortcutStatus
-        if readShortcut == nil && rewriteShortcut == nil && speakShortcut == nil {
+        explainStatus = TriggerController.shared.explainShortcutStatus
+        if readShortcut == nil && rewriteShortcut == nil && speakShortcut == nil && explainShortcut == nil {
             validationMessage = "Set at least one shortcut so TypeTide can be triggered from the keyboard."
         } else if !TriggerController.shared.shortcutsReady {
             validationMessage = "One or more shortcuts could not be registered. Choose a different combination."
@@ -123,9 +137,11 @@ struct ShortcutsSettingsView: View {
         readShortcut = AppSettings.defaultReadShortcut
         rewriteShortcut = AppSettings.defaultRewriteShortcut
         speakShortcut = AppSettings.defaultSpeakShortcut
+        explainShortcut = AppSettings.defaultExplainShortcut
         AppSettings.readShortcut = readShortcut
         AppSettings.rewriteShortcut = rewriteShortcut
         AppSettings.speakShortcut = speakShortcut
+        AppSettings.explainShortcut = explainShortcut
         validationMessage = nil
         verifyRegistration()
     }

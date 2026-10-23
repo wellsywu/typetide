@@ -65,6 +65,10 @@ struct GeneralSettingsView: View {
                               title: AppSettings.speakShortcut.map {
                                   "Select text, then press \($0.displayString) to hear it read aloud; press again to stop."
                               } ?? "The read-aloud shortcut is not set. Configure it in Shortcuts if needed.")
+                SettingsLabel(symbol: "book.fill", color: .orange,
+                              title: AppSettings.explainShortcut.map {
+                                  "Select a term, then press \($0.displayString) to explain it in your native language."
+                              } ?? "The explain shortcut is not set. Configure it in Shortcuts if needed.")
             } header: {
                 SettingsSectionHeader(symbol: "book.fill", color: .purple, title: "How to use")
             }

@@ -152,6 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                action: nil, keyEquivalent: "")
         speak.isEnabled = false
         statusMenu.addItem(speak)
+        let explain = NSMenuItem(title: "Explain selection:  \(AppSettings.explainShortcut?.displayString ?? "Not set")",
+                                 action: nil, keyEquivalent: "")
+        explain.isEnabled = false
+        statusMenu.addItem(explain)
         statusMenu.addItem(.separator())
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")

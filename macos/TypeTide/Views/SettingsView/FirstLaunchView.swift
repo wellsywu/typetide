@@ -164,7 +164,8 @@ struct FirstLaunchView: View {
     }
 
     private var shortcutSummary: String {
-        let configured = [AppSettings.readShortcut, AppSettings.rewriteShortcut, AppSettings.speakShortcut]
+        let configured = [AppSettings.readShortcut, AppSettings.rewriteShortcut, AppSettings.speakShortcut,
+                          AppSettings.explainShortcut]
             .compactMap { $0?.displayString }
         return configured.count == 1
             ? "\(configured[0]) is registered. The other actions are disabled."
