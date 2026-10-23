@@ -11,6 +11,9 @@
 
 enum class TranslationBackend { BuiltIn, Ollama, OpenAI };
 
+/// 名词解释用哪个后端：Follow = 跟随翻译后端
+enum class ExplainBackend { Follow, Ollama, OpenAI };
+
 /// 划词触发方式
 enum class SelectionTrigger {
     None,  // 仅快捷键
@@ -63,6 +66,7 @@ struct Settings {
     ShortcutAction readShortcutAction = ShortcutAction::SmartPopup;
     ShortcutAction rewriteShortcutAction = ShortcutAction::SmartReplace;
     Hotkey speakShortcut{MOD_ALT, 'S'};  // 朗读选中文字（再按一次停止）
+    Hotkey explainShortcut{MOD_ALT, 'E'};  // 名词解释
 
     // 行为
     SelectionTrigger selectionTrigger = SelectionTrigger::None;
@@ -75,13 +79,21 @@ struct Settings {
     bool autoSpeakTranslation = false;     // 翻译完成后自动朗读译文
     std::map<std::string, std::wstring> speechVoices;  // 语言代码 → 音色 id（缺省 = 自动）
 
+    // 名词解释（独立模型配置；空字段 = 沿用翻译设置）
+    ExplainBackend explainBackend = ExplainBackend::Follow;
+    std::string explainOllamaModel;
+    std::string explainOpenAIBaseURL;
+    std::string explainOpenAIKey;      // 持久化在 Windows 凭据管理器
+    std::string explainOpenAIModel;
+    ExplainDetail explainDetail = ExplainDetail::Concise;
+
     // 跳过的应用（exe 名，不区分大小写，可不带 .exe）
     std::vector<std::wstring> skipApps;
 
     bool hasCompletedFirstLaunch = false;
     long long lastUpdateCheck = 0;  // Unix 秒
 
-    /// 已配置的快捷键（翻译 / 改写 / 朗读）是否有重复
+    /// 已配置的快捷键（翻译 / 改写 / 解释 / 朗读）是否有重复
     bool hasDuplicateShortcuts() const;
 
     // --- 持久化 ---

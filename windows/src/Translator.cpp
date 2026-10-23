@@ -359,6 +359,98 @@ std::string PlainPrompt(const std::wstring& text, Language target, std::optional
     return s;
 }
 
+// ---------- 名词解释：配置档解析 + 提示词 ----------
+
+ModelProfile TranslationProfile(const Settings& s) {
+    ModelProfile p;
+    p.backend = s.backend;
+    p.ollamaHost = s.ollamaHost;
+    p.ollamaPort = s.ollamaPort;
+    switch (s.backend) {
+    case TranslationBackend::Ollama:
+        p.model = s.ollamaModel;
+        break;
+    case TranslationBackend::OpenAI:
+        p.model = s.openAIModel;
+        p.openAIBaseURL = s.openAIBaseURL;
+        p.openAIKey = s.openAIKey;
+        break;
+    case TranslationBackend::BuiltIn:
+        break;
+    }
+    return p;
+}
+
+namespace {
+
+std::string orFallback(const std::string& value, const std::string& fallback) {
+    std::string trimmed = util::Trim(value);
+    return trimmed.empty() ? fallback : trimmed;
+}
+
+/// 比较用：去空白、去尾部斜杠、转小写
+std::string normalizedBaseURL(std::string url) {
+    url = util::Trim(url);
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    for (char& c : url) c = (char)tolower((unsigned char)c);
+    return url;
+}
+
+} // namespace
+
+std::optional<ModelProfile> ResolveExplainProfile(const Settings& s, std::wstring* error) {
+    ModelProfile p;
+    p.ollamaHost = s.ollamaHost;
+    p.ollamaPort = s.ollamaPort;
+    switch (s.explainBackend) {
+    case ExplainBackend::Follow:
+        // 内置 TranslateGemma 只会翻译，不能拿来解释
+        if (s.backend == TranslationBackend::BuiltIn) {
+            if (error) *error = L"The built-in model can only translate. Choose Ollama or an "
+                                L"OpenAI-compatible API in Explain settings.";
+            return std::nullopt;
+        }
+        return TranslationProfile(s);
+    case ExplainBackend::Ollama:
+        p.backend = TranslationBackend::Ollama;
+        p.model = orFallback(s.explainOllamaModel, s.ollamaModel);
+        return p;
+    case ExplainBackend::OpenAI: {
+        p.backend = TranslationBackend::OpenAI;
+        p.openAIBaseURL = orFallback(s.explainOpenAIBaseURL, s.openAIBaseURL);
+        p.model = orFallback(s.explainOpenAIModel, s.openAIModel);
+        // 翻译 Key 只发给同一个端点：换了 base URL 绝不带过去
+        const std::string inheritedKey =
+            normalizedBaseURL(p.openAIBaseURL) == normalizedBaseURL(s.openAIBaseURL) ? s.openAIKey : "";
+        p.openAIKey = orFallback(s.explainOpenAIKey, inheritedKey);
+        return p;
+    }
+    }
+    return std::nullopt;
+}
+
+std::string ExplainSystemPrompt(Language language, ExplainDetail detail, const std::wstring& text) {
+    const std::string l = lang::PromptName(language);
+    const std::string subject = text.size() > kExplainPassageThreshold
+        ? "The user's text is a passage: identify its key terms and explain each in " + l + "."
+        : "Explain the user's text in " + l + ".";
+    if (detail == ExplainDetail::Detailed) {
+        return "You are a thorough terminology explainer. " + subject +
+               " Give: 1) a clear definition; 2) its meaning in common contexts; "
+               "3) its origin or word formation, if known; 4) related or easily confused terms; "
+               "5) two or three example sentences in the original language, each followed by its " + l +
+               " translation. Use plain text with short numbered sections and no Markdown, under 300 words.";
+    }
+    return "You are a concise terminology explainer. " + subject +
+           " Give: 1) a one- or two-sentence definition; 2) what it means in common contexts; "
+           "3) one short example sentence in the original language followed by its " + l +
+           " translation. Use plain text without Markdown, under 120 words.";
+}
+
+std::string ExplainPlainPrompt(const std::wstring& text, Language language, ExplainDetail detail) {
+    return ExplainSystemPrompt(language, detail, text) + "\n\nText:\n" + util::Narrow(text);
+}
+
 uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
     uint64_t id = g_nextId.fetch_add(1);
     const auto start = std::chrono::steady_clock::now();

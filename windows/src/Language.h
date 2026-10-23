@@ -39,6 +39,9 @@ enum class RewriteStyle {
     Polished,
 };
 
+/// 名词解释详略
+enum class ExplainDetail { Concise, Detailed };
+
 namespace lang {
 
 inline constexpr Language All[] = {
@@ -73,5 +76,9 @@ std::optional<RewriteStyle> StyleFromCode(const std::string& s);
 const wchar_t* StyleDisplayName(RewriteStyle s);
 /// 注入 prompt 的风格指令；Faithful 返回空串
 const char* StyleInstruction(RewriteStyle s);
+
+/// 解释详略的序列化代码（"concise" / "detailed"），与 macOS 侧一致
+const char* ExplainDetailCode(ExplainDetail d);
+std::optional<ExplainDetail> ExplainDetailFromCode(const std::string& s);
 
 } // namespace lang

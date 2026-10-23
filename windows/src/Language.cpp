@@ -236,4 +236,14 @@ const char* StyleInstruction(RewriteStyle s) {
     return "";
 }
 
+const char* ExplainDetailCode(ExplainDetail d) {
+    return d == ExplainDetail::Detailed ? "detailed" : "concise";
+}
+
+std::optional<ExplainDetail> ExplainDetailFromCode(const std::string& s) {
+    if (s == "concise") return ExplainDetail::Concise;
+    if (s == "detailed") return ExplainDetail::Detailed;
+    return std::nullopt;
+}
+
 } // namespace lang

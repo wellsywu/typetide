@@ -28,7 +28,7 @@ std::wstring Hotkey::displayString() const {
 }
 
 bool Settings::hasDuplicateShortcuts() const {
-    const Hotkey* all[] = {&readShortcut, &rewriteShortcut, &speakShortcut};
+    const Hotkey* all[] = {&readShortcut, &rewriteShortcut, &speakShortcut, &explainShortcut};
     for (size_t i = 0; i < std::size(all); ++i)
         for (size_t j = i + 1; j < std::size(all); ++j)
             if (all[i]->isConfigured() && *all[i] == *all[j]) return true;
@@ -125,6 +125,7 @@ void Settings::load() {
     loadHotkey("readShortcut", readShortcut);
     loadHotkey("rewriteShortcut", rewriteShortcut);
     loadHotkey("speakShortcut", speakShortcut);
+    loadHotkey("explainShortcut", explainShortcut);
     auto loadAction = [&](const char* key, ShortcutAction fallback) {
         const std::string value = str(key, "");
         if (value == "nativePopup") return ShortcutAction::NativePopup;
@@ -169,6 +170,18 @@ void Settings::load() {
             if (!duplicate) skipApps.push_back(std::move(app));
         }
 
+    const std::string explainBackendCode = str("explainBackend", "follow");
+    explainBackend = explainBackendCode == "ollama" ? ExplainBackend::Ollama
+                   : explainBackendCode == "openai" ? ExplainBackend::OpenAI : ExplainBackend::Follow;
+    explainOllamaModel = str("explainOllamaModel", "");
+    if (explainOllamaModel.size() > 256) explainOllamaModel.clear();
+    explainOpenAIBaseURL = str("explainOpenAIBaseURL", "");
+    if (explainOpenAIBaseURL.size() > 2048) explainOpenAIBaseURL.clear();
+    explainOpenAIModel = str("explainOpenAIModel", "");
+    if (explainOpenAIModel.size() > 256) explainOpenAIModel.clear();
+    explainOpenAIKey = isolatedTest ? str("explainOpenAIKey", "") : credentials::LoadExplainApiKey();
+    if (auto d = lang::ExplainDetailFromCode(str("explainDetail", ""))) explainDetail = *d;
+
     hasCompletedFirstLaunch = boolean("hasCompletedFirstLaunch", false);
     lastUpdateCheck = (long long)root["lastUpdateCheck"].asNumber(0);
     if (migratedLegacyKey) save(); // rewrite JSON without the plaintext key
@@ -208,6 +221,7 @@ bool Settings::save() const {
     root["readShortcut"] = hotkeyJson(readShortcut);
     root["rewriteShortcut"] = hotkeyJson(rewriteShortcut);
     root["speakShortcut"] = hotkeyJson(speakShortcut);
+    root["explainShortcut"] = hotkeyJson(explainShortcut);
     auto actionCode = [](ShortcutAction action) -> std::string {
         switch (action) {
         case ShortcutAction::NativePopup: return "nativePopup";
@@ -238,6 +252,18 @@ bool Settings::save() const {
     json::Array apps;
     for (auto& a : skipApps) apps.push_back(util::Narrow(a));
     root["skipApps"] = json::Value(std::move(apps));
+
+    root["explainBackend"] = explainBackend == ExplainBackend::Ollama ? "ollama"
+                           : explainBackend == ExplainBackend::OpenAI ? "openai" : "follow";
+    root["explainOllamaModel"] = explainOllamaModel;
+    root["explainOpenAIBaseURL"] = explainOpenAIBaseURL;
+    root["explainOpenAIModel"] = explainOpenAIModel;
+    root["explainDetail"] = lang::ExplainDetailCode(explainDetail);
+    if (isolatedTest) root["explainOpenAIKey"] = explainOpenAIKey;
+    else if (!credentials::SaveExplainApiKey(explainOpenAIKey)) {
+        util::Log("settings: explain credential save failed (%lu)", GetLastError());
+        return false;
+    }
 
     root["hasCompletedFirstLaunch"] = hasCompletedFirstLaunch;
     root["lastUpdateCheck"] = (double)lastUpdateCheck;

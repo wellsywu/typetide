@@ -7,17 +7,23 @@
 //
 #pragma once
 #include "Language.h"
+#include "Settings.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
+/// 请求任务：翻译，或名词解释（解释走独立的模型配置档与提示词）
+enum class TranslationTask { Translate, Explain };
+
 struct TranslationRequest {
     std::wstring text;
     std::optional<Language> source;  // nullopt = 让模型自动判断
-    Language target = Language::English;
+    Language target = Language::English;  // Explain 时 = 解释所用语言
     RewriteStyle style = RewriteStyle::Faithful;
+    TranslationTask task = TranslationTask::Translate;
+    ExplainDetail detail = ExplainDetail::Concise;
 };
 
 namespace translator {
@@ -28,6 +34,28 @@ struct HealthCheckResult {
     int firstTokenMs = -1;
     int totalMs = 0;
 };
+
+/// 一次请求实际使用的后端（与 macOS ModelProfile 对应）。工作线程只读这份快照。
+struct ModelProfile {
+    TranslationBackend backend = TranslationBackend::BuiltIn;
+    std::string model;          // Ollama / OpenAI 模型名；内置为空
+    std::string openAIBaseURL;  // 仅 OpenAI
+    std::string openAIKey;      // 仅 OpenAI
+    std::string ollamaHost = "http://127.0.0.1";
+    int ollamaPort = 11434;
+};
+
+/// 翻译使用的配置档（当前翻译后端）
+ModelProfile TranslationProfile(const Settings& s);
+/// 解释使用的配置档；无法解释（跟随内置模型）时返回 nullopt 并填 error。
+/// 空字段沿用翻译设置；翻译 Key 只在 base URL 相同时沿用。
+std::optional<ModelProfile> ResolveExplainProfile(const Settings& s, std::wstring* error);
+
+/// 超过该字符数按"段落"解释（提取关键术语）
+constexpr size_t kExplainPassageThreshold = 120;
+/// 解释提示词（与 macOS ExplainPrompt 逐字一致）
+std::string ExplainSystemPrompt(Language language, ExplainDetail detail, const std::wstring& text);
+std::string ExplainPlainPrompt(const std::wstring& text, Language language, ExplainDetail detail);
 
 /// 提示词构造（与 macOS TranslationPrompt 保持一致）
 std::string SystemPrompt(Language target, std::optional<Language> source, RewriteStyle style);
