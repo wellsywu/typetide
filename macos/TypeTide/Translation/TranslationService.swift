@@ -34,7 +34,8 @@ final class TranslationService {
         // 测试替身优先于配置解析，避免测试结果依赖本机解释设置
         if let providerOverride { return providerOverride }
 #endif
-        return provider(for: try ModelProfileResolver.currentExplain())
+        let profile = try ModelProfileResolver.currentExplain()
+        return provider(for: profile)
     }
 
     /// 流式翻译。命中缓存时一次性 yield 全文；否则边流边累积，结束后写缓存。
