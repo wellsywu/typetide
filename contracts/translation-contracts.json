@@ -89,5 +89,73 @@
       "required": ["from English into Spanish", "Improve clarity and flow"],
       "forbidden": []
     }
+  ],
+  "explainPromptCases": [
+    {
+      "language": "zh", "detail": "concise", "text": "idempotent",
+      "required": ["You are a concise terminology explainer.", "Explain the user's text in Chinese.", "one- or two-sentence definition", "under 120 words"],
+      "forbidden": ["key terms", "Output ONLY the translation", "origin or word formation"]
+    },
+    {
+      "language": "en", "detail": "detailed", "text": "幂等",
+      "required": ["You are a thorough terminology explainer.", "Explain the user's text in English.", "origin or word formation", "related or easily confused terms", "under 300 words"],
+      "forbidden": ["key terms"]
+    },
+    {
+      "language": "zh", "detail": "concise",
+      "text": "An idempotent operation can be applied multiple times without changing the result beyond the initial application, which matters for retries.",
+      "required": ["The user's text is a passage: identify its key terms and explain each in Chinese."],
+      "forbidden": ["Explain the user's text in"]
+    }
+  ],
+  "explainProfileCases": [
+    {
+      "name": "follow + built-in is rejected",
+      "translation": {"backend": "builtin", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "follow", "ollamaModel": "", "openAIBaseURL": "", "openAIKey": "", "openAIModel": ""},
+      "expected": null, "errorContains": "Explain settings"
+    },
+    {
+      "name": "follow + ollama reuses translation model",
+      "translation": {"backend": "ollama", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "follow", "ollamaModel": "", "openAIBaseURL": "", "openAIKey": "", "openAIModel": ""},
+      "expected": {"backend": "ollama", "model": "qwen2.5:3b", "openAIBaseURL": "", "openAIKey": ""}
+    },
+    {
+      "name": "ollama with empty model inherits translation ollama model",
+      "translation": {"backend": "builtin", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "ollama", "ollamaModel": "  ", "openAIBaseURL": "", "openAIKey": "", "openAIModel": ""},
+      "expected": {"backend": "ollama", "model": "qwen2.5:3b", "openAIBaseURL": "", "openAIKey": ""}
+    },
+    {
+      "name": "ollama with own model",
+      "translation": {"backend": "builtin", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "ollama", "ollamaModel": "qwen3:8b", "openAIBaseURL": "", "openAIKey": "", "openAIModel": ""},
+      "expected": {"backend": "ollama", "model": "qwen3:8b", "openAIBaseURL": "", "openAIKey": ""}
+    },
+    {
+      "name": "openai empty fields inherit translation API incl. key",
+      "translation": {"backend": "builtin", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "openai", "ollamaModel": "", "openAIBaseURL": "", "openAIKey": "", "openAIModel": ""},
+      "expected": {"backend": "openai", "model": "gpt-5-mini", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t"}
+    },
+    {
+      "name": "same base URL modulo trailing slash still inherits key",
+      "translation": {"backend": "openai", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "openai", "ollamaModel": "", "openAIBaseURL": "https://API.openai.com/v1/", "openAIKey": "", "openAIModel": "gpt-5"},
+      "expected": {"backend": "openai", "model": "gpt-5", "openAIBaseURL": "https://API.openai.com/v1/", "openAIKey": "sk-t"}
+    },
+    {
+      "name": "different base URL never receives the translation key",
+      "translation": {"backend": "openai", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "openai", "ollamaModel": "", "openAIBaseURL": "https://api.deepseek.com", "openAIKey": "", "openAIModel": "deepseek-chat"},
+      "expected": {"backend": "openai", "model": "deepseek-chat", "openAIBaseURL": "https://api.deepseek.com", "openAIKey": ""}
+    },
+    {
+      "name": "own key wins",
+      "translation": {"backend": "openai", "ollamaModel": "qwen2.5:3b", "openAIBaseURL": "https://api.openai.com/v1", "openAIKey": "sk-t", "openAIModel": "gpt-5-mini"},
+      "explain": {"backend": "openai", "ollamaModel": "", "openAIBaseURL": "https://api.deepseek.com", "openAIKey": "sk-e", "openAIModel": "deepseek-chat"},
+      "expected": {"backend": "openai", "model": "deepseek-chat", "openAIBaseURL": "https://api.deepseek.com", "openAIKey": "sk-e"}
+    }
   ]
 }
