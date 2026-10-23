@@ -22,6 +22,7 @@ namespace {
 constexpr int kReadHotkeyId = 1;
 constexpr int kRewriteHotkeyId = 2;
 constexpr int kSpeakHotkeyId = 3;
+constexpr int kExplainHotkeyId = 4;
 // 超过这个长度不翻译：LLM 又慢又贵，弹窗也展示不下
 constexpr size_t kMaxInputChars = 5000;
 
@@ -108,11 +109,13 @@ void App::applyEnabledState() {
     UnregisterHotKey(hwnd_, kReadHotkeyId);
     UnregisterHotKey(hwnd_, kRewriteHotkeyId);
     UnregisterHotKey(hwnd_, kSpeakHotkeyId);
+    UnregisterHotKey(hwnd_, kExplainHotkeyId);
     SelectionMonitor::shared().stop();
     SelectionIcon::shared().hide();
     readShortcutRegistered_ = false;
     rewriteShortcutRegistered_ = false;
     speakShortcutRegistered_ = false;
+    explainShortcutRegistered_ = false;
     shortcutsReady_ = false;
 
     const Settings& s = Settings::shared();
@@ -126,7 +129,7 @@ void App::applyEnabledState() {
         if (!hotkeyWarningShown_) {
             hotkeyWarningShown_ = true;
             MessageBoxW(nullptr,
-                        L"Translate, rewrite and read aloud must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
+                        L"Translate, rewrite, explain and read aloud must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
                         L"TypeTide — duplicate shortcuts", MB_OK | MB_ICONWARNING);
         }
         return;
@@ -142,6 +145,7 @@ void App::applyEnabledState() {
         {kReadHotkeyId, s.readShortcut, L"Translate selection", readShortcutRegistered_},
         {kRewriteHotkeyId, s.rewriteShortcut, L"Rewrite & replace", rewriteShortcutRegistered_},
         {kSpeakHotkeyId, s.speakShortcut, L"Read aloud", speakShortcutRegistered_},
+        {kExplainHotkeyId, s.explainShortcut, L"Explain term", explainShortcutRegistered_},
     };
     bool anyConfigured = false, allRegistered = true;
     std::wstring unavailable;
@@ -323,6 +327,15 @@ void App::presentRead(const capture::Capture& cap, std::optional<Language> targe
     speech::Service::shared().stop();  // 新翻译开始，停止之前的朗读
     PopupWindow& popup = PopupWindow::shared();
     popup.show(cap.text, dir.to, anchor, /*showReplace=*/true);
+    configureReadTranslation();
+
+    startStream(cap.text, dir.from, dir.to, s.readStyle);
+}
+
+void App::configureReadTranslation() {
+    PopupWindow& popup = PopupWindow::shared();
+    popup.setMode(PopupMode::Translation);
+    popup.onShowTranslation = nullptr;
     popup.onReplace = [this] {
         std::wstring t = PopupWindow::shared().translation();
         if (util::Trim(t).empty()) return;
@@ -348,14 +361,67 @@ void App::presentRead(const capture::Capture& cap, std::optional<Language> targe
         translator::Cancel(currentReq_);
         stopPopupSpeech();
     };
+    popup.onExplain = [this] {
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+        const Language translatedTo = PopupWindow::shared().target();
+        configureExplanation([this, translatedTo] {
+            translator::Cancel(currentReq_);
+            stopPopupSpeech();
+            PopupWindow& p = PopupWindow::shared();
+            p.setTarget(translatedTo);
+            p.resetForRetranslate();
+            configureReadTranslation();
+            startStream(currentText_, currentSource_, translatedTo, currentStyle_);  // 命中缓存，瞬时回到译文
+        });
+    };
+}
 
-    startStream(cap.text, dir.from, dir.to, s.readStyle);
+void App::configureExplanation(std::function<void()> backToTranslation) {
+    PopupWindow& popup = PopupWindow::shared();
+    const Language language = Settings::shared().nativeLanguage;
+    popup.setMode(PopupMode::Explanation);
+    popup.setTarget(language);
+    popup.resetForRetranslate();
+    popup.onExplain = nullptr;
+    popup.onReplace = nullptr;
+    popup.onShowTranslation = std::move(backToTranslation);
+    popup.onRetarget = [this](Language newLanguage) {
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+        PopupWindow& p = PopupWindow::shared();
+        p.setTarget(newLanguage);
+        p.resetForRetranslate();
+        startExplainStream(currentText_, newLanguage);
+    };
+    popup.onRetry = [this] {
+        PopupWindow& p = PopupWindow::shared();
+        p.resetForRetranslate();
+        startExplainStream(currentText_, p.target());
+    };
+    popup.onSpeak = [this] { speakPopupTranslation(true); };
+    popup.onClosed = [this] {
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+    };
+    startExplainStream(currentText_, language);
 }
 
 void App::startStream(const std::wstring& text, std::optional<Language> from, Language to, RewriteStyle style) {
+    startRequest({text, from, to, style});
+}
+
+void App::startExplainStream(const std::wstring& text, Language language) {
+    TranslationRequest req{text, std::nullopt, language, RewriteStyle::Faithful};
+    req.task = TranslationTask::Explain;
+    req.detail = Settings::shared().explainDetail;  // 主线程读设置
+    startRequest(req);
+}
+
+void App::startRequest(const TranslationRequest& req) {
     HWND hwnd = hwnd_;
     currentReq_ = translator::Stream(
-        {text, from, to, style},
+        req,
         [hwnd](uint64_t id, const std::wstring& delta) {
             auto* payload = new std::wstring(delta);
             if (!PostMessageW(hwnd, WM_APP_TR_DELTA, (WPARAM)id, (LPARAM)payload))
@@ -418,6 +484,8 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
         speech::Service::shared().stop();
         PopupWindow& popup = PopupWindow::shared();
         popup.show(cap->text, dir.to, anchor, /*showReplace=*/true);
+        popup.onExplain = nullptr;  // 改写预览不提供解释
+        popup.onShowTranslation = nullptr;
         popup.onReplace = [this] {
             std::wstring t = PopupWindow::shared().translation();
             if (util::Trim(t).empty()) return;
@@ -479,6 +547,46 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
                 if (!PostMessageW(hwnd, WM_APP_REWRITE_DONE, 0, (LPARAM)msg)) delete msg;
             });
     }
+}
+
+// ---------- 名词解释 ----------
+
+void App::handleExplain() {
+    const Settings& s = Settings::shared();
+    if (!s.enabled || foregroundAppSkipped()) return;
+    // 取词与 handleRead 相同：UIA 主线程快路径，剪贴板兜底进工作线程
+    if (auto cap = capture::UIAReadSelection()) {
+        diagnostics::Record("selectionCapture", "success", {}, "uia", {}, -1, -1, (int)cap->text.size());
+        presentExplain(*cap);
+        return;
+    }
+    HWND hwnd = hwnd_;
+    std::thread([hwnd] {
+        auto copied = capture::ClipboardFallbackCopy();
+        capture::Capture* cap = nullptr;
+        if (copied) {
+            diagnostics::Record("selectionCapture", "success", {}, "clipboardFallback", {}, -1, -1,
+                                (int)copied->size());
+            cap = new capture::Capture;
+            cap->text = *copied;
+            cap->anchor = capture::CursorAnchor();
+            cap->hasAnchor = true;
+        } else {
+            diagnostics::Record("selectionCapture", "failure");
+        }
+        if (!PostMessageW(hwnd, WM_APP_EXPLAIN_CAPTURED, 0, (LPARAM)cap)) delete cap;
+    }).detach();
+}
+
+void App::presentExplain(const capture::Capture& cap) {
+    if (rejectIfTooLong(cap)) return;
+    RECT anchor = cap.hasAnchor ? cap.anchor : capture::CursorAnchor();
+    currentText_ = cap.text;
+    currentSource_ = std::nullopt;
+    currentReplaceSelectAll_ = false;
+    speech::Service::shared().stop();  // 新请求开始，停止之前的朗读
+    PopupWindow::shared().show(cap.text, Settings::shared().nativeLanguage, anchor, /*showReplace=*/false);
+    configureExplanation(nullptr);
 }
 
 // ---------- 朗读 ----------
@@ -552,6 +660,8 @@ void App::showErrorPopup(const std::wstring& original, Language target, RECT anc
     popup.onRetry = nullptr;
     popup.onSpeak = nullptr;
     popup.onClosed = nullptr;
+    popup.onExplain = nullptr;
+    popup.onShowTranslation = nullptr;
     popup.setError(error);
 }
 
@@ -563,6 +673,7 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kReadHotkeyId) performShortcutAction(Settings::shared().readShortcutAction);
         else if (wp == kRewriteHotkeyId) performShortcutAction(Settings::shared().rewriteShortcutAction);
         else if (wp == kSpeakHotkeyId) handleSpeak();
+        else if (wp == kExplainHotkeyId) handleExplain();
         return 0;
 
     case WM_APP_TRAY: {
@@ -588,10 +699,14 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (!done->ok)
                 PopupWindow::shared().setError(done->error);
             else if (util::Trim(PopupWindow::shared().translation()).empty())
-                PopupWindow::shared().setError(L"No translation returned");
+                PopupWindow::shared().setError(PopupWindow::shared().mode() == PopupMode::Explanation
+                                                   ? L"No explanation returned" : L"No translation returned");
             else {
                 PopupWindow::shared().finishTranslation();
-                if (Settings::shared().autoSpeakTranslation) speakPopupTranslation(false);
+                // 自动朗读只针对译文，解释不自动读
+                if (Settings::shared().autoSpeakTranslation &&
+                    PopupWindow::shared().mode() == PopupMode::Translation)
+                    speakPopupTranslation(false);
             }
         }
         delete done;
@@ -617,6 +732,18 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         } else {
             showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
                            L"Couldn't read selected text. Select some text, then press the read-aloud shortcut again.");
+        }
+        return 0;
+    }
+
+    case WM_APP_EXPLAIN_CAPTURED: {
+        auto* cap = (capture::Capture*)lp;
+        if (cap) {
+            presentExplain(*cap);
+            delete cap;
+        } else {
+            showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
+                           L"Couldn't read selected text. Select a word or phrase, then press the explain shortcut again.");
         }
         return 0;
     }

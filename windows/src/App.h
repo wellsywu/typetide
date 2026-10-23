@@ -6,7 +6,9 @@
 #include <windows.h>
 #include "Language.h"
 #include "SelectionCapture.h"
+#include "Translator.h"
 #include "TrayIcon.h"
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -24,6 +26,7 @@ constexpr UINT WM_APP_READ_CAPTURED = WM_APP + 8;   // lParam=capture::Capture*�
 constexpr UINT WM_APP_REWRITE_CAPTURED = WM_APP + 9;// 同上
 constexpr UINT WM_APP_TTS_EVENT = WM_APP + 10;      // SAPI 朗读事件通知
 constexpr UINT WM_APP_SPEAK_CAPTURED = WM_APP + 11; // wParam=1 前台是终端；lParam=capture::Capture*（可空；接收方释放）
+constexpr UINT WM_APP_EXPLAIN_CAPTURED = WM_APP + 12;// lParam=capture::Capture*（可空；接收方释放）
 
 constexpr wchar_t kAppWindowClass[] = L"TypeTideApp";
 
@@ -73,10 +76,20 @@ private:
     void speakCaptured(const capture::Capture& cap);
     /// 弹窗 Listen 按钮（toggle=true，正在读则停止）/ 自动朗读：朗读当前译文
     void speakPopupTranslation(bool toggle);
+    /// 解释快捷键：取词 → 解释弹窗
+    void handleExplain();
+    void presentExplain(const capture::Capture& cap);
+    /// 读弹窗的翻译模式回调（Replace / 改目标语言 / Retry / Explain）
+    void configureReadTranslation();
+    /// 弹窗切到解释模式；backToTranslation 为空时不显示 Translation 按钮
+    void configureExplanation(std::function<void()> backToTranslation);
     /// 超长输入直接弹错误提示（LLM 又慢又贵，弹窗也放不下）；返回 true = 已拦截
     bool rejectIfTooLong(const capture::Capture& cap);
     Direction resolveDirection(const std::wstring& text, TranslationDirection mode, bool isWrite) const;
     void startStream(const std::wstring& text, std::optional<Language> from, Language to, RewriteStyle style);
+    void startExplainStream(const std::wstring& text, Language language);
+    /// 发起流式请求（翻译 / 解释共用），结果经 WM_APP_TR_DELTA / WM_APP_TR_DONE 回主线程
+    void startRequest(const TranslationRequest& req);
     void setupSelectionTrigger();
     bool foregroundAppSkipped() const;
     void showErrorPopup(const std::wstring& original, Language target, RECT anchor, const std::wstring& error);
@@ -93,6 +106,7 @@ private:
     bool readShortcutRegistered_ = false;
     bool rewriteShortcutRegistered_ = false;
     bool speakShortcutRegistered_ = false;
+    bool explainShortcutRegistered_ = false;
     bool shortcutsReady_ = false;
     UINT taskbarCreatedMsg_ = 0;   // explorer 重启后重挂托盘图标
 };
