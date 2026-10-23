@@ -38,6 +38,12 @@ struct BuiltInProgress {
     bool done = false;
 };
 
+/// 左侧导航页（顺序即导航顺序；图标、标题、控件都按它索引）
+enum Page : int {
+    kPageGeneral, kPageBackend, kPageExplain, kPageLanguage, kPageShortcuts,
+    kPageBehavior, kPageSkipApps, kPageDiagnostics, kPageAbout, kPageCount
+};
+
 enum CtrlId : int {
     kTab = 1000,
     // General
@@ -48,6 +54,11 @@ enum CtrlId : int {
     kOaiProviderLabel, kOaiProvider,
     kOaiUrlLabel, kOaiUrl, kOaiKeyLabel, kOaiKey, kOaiModelLabel, kOaiModel, kOaiHint, kPrivacyHint,
     kBackendTest, kBackendStatus,
+    // Explain
+    kExplainFollow, kExplainFollowHint, kExplainOllama, kExplainOllamaModelLabel, kExplainOllamaModel,
+    kExplainOpenAI, kExplainOaiUrlLabel, kExplainOaiUrl, kExplainOaiKeyLabel, kExplainOaiKey,
+    kExplainOaiModelLabel, kExplainOaiModel, kExplainOaiHint,
+    kExplainDetailLabel, kExplainDetail, kExplainDetailHint,
     // Language
     kNativeLabel, kNative, kForeignLabel, kForeign,
     kReadDirLabel, kReadDir, kRewriteDirLabel, kRewriteDir, kLangWarn,
@@ -55,6 +66,7 @@ enum CtrlId : int {
     kHkReadLabel, kHkRead, kReadWin, kHkReadClear,
     kHkRewriteLabel, kHkRewrite, kRewriteWin, kHkRewriteClear,
     kHkSpeakLabel, kHkSpeak, kSpeakWin, kHkSpeakClear,
+    kHkExplainLabel, kHkExplain, kExplainWin, kHkExplainClear,
     kReadActionLabel, kReadAction, kRewriteActionLabel, kRewriteAction,
     kHkRestoreDefaults, kHkVerify, kHkNote,
     // Behavior
@@ -70,7 +82,7 @@ enum CtrlId : int {
     kAboutTitle, kAboutDesc, kAboutLinks,
     // Page headings (must remain contiguous)
     kPageTitle0, kPageTitle1, kPageTitle2, kPageTitle3,
-    kPageTitle4, kPageTitle5, kPageTitle6, kPageTitle7,
+    kPageTitle4, kPageTitle5, kPageTitle6, kPageTitle7, kPageTitle8,
 };
 
 struct State {
@@ -207,7 +219,7 @@ HWND ctrl(int id) { return GetDlgItem(g.hwnd, id); }
 
 HIMAGELIST createTabImages() {
     const int size = px(16);
-    HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR24 | ILC_MASK, 8, 0);
+    HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR24 | ILC_MASK, kPageCount, 0);
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -225,11 +237,11 @@ HIMAGELIST createTabImages() {
     HGDIOBJ oldPen = SelectObject(dc, pen);
     HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     auto p = [](int value) { return px(value); };
-    for (int icon = 0; icon < 8; ++icon) {
+    for (int icon = 0; icon < kPageCount; ++icon) {
         RECT rc{0, 0, size, size};
         FillRect(dc, &rc, maskBrush);
         switch (icon) {
-        case 0: // General: gear
+        case kPageGeneral: // General: gear
             Ellipse(dc, p(4), p(4), p(12), p(12));
             Ellipse(dc, p(7), p(7), p(9), p(9));
             MoveToEx(dc, p(8), p(1), nullptr); LineTo(dc, p(8), p(4));
@@ -237,18 +249,24 @@ HIMAGELIST createTabImages() {
             MoveToEx(dc, p(1), p(8), nullptr); LineTo(dc, p(4), p(8));
             MoveToEx(dc, p(12), p(8), nullptr); LineTo(dc, p(15), p(8));
             break;
-        case 1: // Backend: server stack
+        case kPageBackend: // Backend: server stack
             Rectangle(dc, p(2), p(2), p(14), p(7));
             Rectangle(dc, p(2), p(9), p(14), p(14));
             Ellipse(dc, p(4), p(4), p(6), p(6));
             Ellipse(dc, p(4), p(11), p(6), p(13));
             break;
-        case 2: // Language: globe
+        case kPageExplain: // Explain: open book
+            Rectangle(dc, p(1), p(3), p(8), p(13));
+            Rectangle(dc, p(8), p(3), p(15), p(13));
+            MoveToEx(dc, p(3), p(6), nullptr); LineTo(dc, p(6), p(6));
+            MoveToEx(dc, p(10), p(6), nullptr); LineTo(dc, p(13), p(6));
+            break;
+        case kPageLanguage: // Language: globe
             Ellipse(dc, p(2), p(2), p(14), p(14));
             MoveToEx(dc, p(2), p(8), nullptr); LineTo(dc, p(14), p(8));
             Ellipse(dc, p(5), p(2), p(11), p(14));
             break;
-        case 3: // Shortcuts: keyboard
+        case kPageShortcuts: // Shortcuts: keyboard
             Rectangle(dc, p(1), p(3), p(15), p(13));
             for (int x = 4; x <= 12; x += 4) {
                 MoveToEx(dc, p(x), p(5), nullptr); LineTo(dc, p(x + 1), p(5));
@@ -256,7 +274,7 @@ HIMAGELIST createTabImages() {
             }
             MoveToEx(dc, p(4), p(11), nullptr); LineTo(dc, p(12), p(11));
             break;
-        case 4: // Behavior: sliders
+        case kPageBehavior: // Behavior: sliders
             MoveToEx(dc, p(2), p(4), nullptr); LineTo(dc, p(14), p(4));
             MoveToEx(dc, p(2), p(8), nullptr); LineTo(dc, p(14), p(8));
             MoveToEx(dc, p(2), p(12), nullptr); LineTo(dc, p(14), p(12));
@@ -264,17 +282,17 @@ HIMAGELIST createTabImages() {
             Ellipse(dc, p(10), p(6), p(13), p(10));
             Ellipse(dc, p(3), p(10), p(6), p(14));
             break;
-        case 5: // Skip apps: stacked windows
+        case kPageSkipApps: // Skip apps: stacked windows
             Rectangle(dc, p(2), p(4), p(12), p(13));
             MoveToEx(dc, p(5), p(2), nullptr); LineTo(dc, p(14), p(2));
             LineTo(dc, p(14), p(11));
             break;
-        case 6: // Diagnostics: pulse
+        case kPageDiagnostics: // Diagnostics: pulse
             MoveToEx(dc, p(1), p(8), nullptr); LineTo(dc, p(4), p(8));
             LineTo(dc, p(6), p(3)); LineTo(dc, p(9), p(13));
             LineTo(dc, p(11), p(8)); LineTo(dc, p(15), p(8));
             break;
-        case 7: // About: info
+        case kPageAbout: // About: info
             Ellipse(dc, p(2), p(2), p(14), p(14));
             Ellipse(dc, p(7), p(4), p(9), p(6));
             MoveToEx(dc, p(8), p(7), nullptr); LineTo(dc, p(8), p(12));
@@ -424,6 +442,7 @@ constexpr ShortcutRow kShortcutRows[] = {
     {kHkRead, kReadWin, kHkReadClear, &Settings::readShortcut},
     {kHkRewrite, kRewriteWin, kHkRewriteClear, &Settings::rewriteShortcut},
     {kHkSpeak, kSpeakWin, kHkSpeakClear, &Settings::speakShortcut},
+    {kHkExplain, kExplainWin, kHkExplainClear, &Settings::explainShortcut},
 };
 
 void updateShortcutControls() {
@@ -447,7 +466,7 @@ enum class RowResult { NotMine, Ignored, Changed };
 RowResult handleShortcutRow(int id, int code) {
     Settings& s = Settings::shared();
     auto warnDuplicate = [] {
-        MessageBoxW(g.hwnd, L"Translate, rewrite and read aloud must use different shortcuts.",
+        MessageBoxW(g.hwnd, L"Translate, rewrite, explain and read aloud must use different shortcuts.",
                     L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
     };
     for (const auto& row : kShortcutRows) {
@@ -552,6 +571,20 @@ void updateBackendEnabled() {
     EnableWindow(ctrl(kOaiModel), cloud);
 }
 
+/// 解释页：按解释后端启用输入框；翻译后端是内置模型时"跟随"会失败，提示改选
+void updateExplainControls() {
+    const Settings& s = Settings::shared();
+    const bool ollama = s.explainBackend == ExplainBackend::Ollama;
+    const bool cloud = s.explainBackend == ExplainBackend::OpenAI;
+    EnableWindow(ctrl(kExplainOllamaModel), ollama);
+    EnableWindow(ctrl(kExplainOaiUrl), cloud);
+    EnableWindow(ctrl(kExplainOaiKey), cloud);
+    EnableWindow(ctrl(kExplainOaiModel), cloud);
+    SetWindowTextW(ctrl(kExplainFollowHint), s.backend == TranslationBackend::BuiltIn
+        ? L"⚠ The built-in model can only translate — choose Ollama or an API below to explain terms."
+        : L"Uses the translation backend and model.");
+}
+
 void updateBuiltInStatus() {
     if (!g.hwnd || !ctrl(kBuiltInDownload)) return;
     const bool downloading = g.modelDownloadCancel != nullptr;
@@ -608,21 +641,21 @@ void updateLangWarn() {
 
 void buildPages() {
     const Settings& s = Settings::shared();
-    g.pages.assign(8, {});
+    g.pages.assign(kPageCount, {});
     const int x = 222, w = 560;
     int y;
     const wchar_t* pageTitles[] = {
-        L"General", L"Translation backend", L"Languages", L"Keyboard shortcuts",
+        L"General", L"Translation backend", L"Explain terms", L"Languages", L"Keyboard shortcuts",
         L"Behavior", L"Excluded apps", L"Diagnostics", L"About TypeTide"
     };
-    for (int page = 0; page < 8; ++page) {
+    for (int page = 0; page < kPageCount; ++page) {
         HWND title = makeLabel(pageTitles[page], x, 26, w, kPageTitle0 + page);
         SendMessageW(title, WM_SETFONT, (WPARAM)g.fontTitle, TRUE);
         SetWindowPos(title, nullptr, px(x), px(26), px(w), px(36), SWP_NOZORDER);
         g.pages[page].push_back(title);
     }
 
-    // --- 0 General ---
+    // --- General ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -635,13 +668,13 @@ void buildPages() {
         make(L"BUTTON", L"Check for updates", WS_TABSTOP | BS_PUSHBUTTON, x, y + 206, 150, 32, kCheckUpdate),
         makeLabel(L"", x, y + 258, w, kFirstRunHint),
     };
-    g.pages[0].insert(g.pages[0].end(), controls.begin(), controls.end());
+    g.pages[kPageGeneral].insert(g.pages[kPageGeneral].end(), controls.begin(), controls.end());
     }
     CheckDlgButton(g.hwnd, kEnable, s.enabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(g.hwnd, kLogin, launchatlogin::IsEnabled() ? BST_CHECKED : BST_UNCHECKED);
     updateFirstRunCompletion();
 
-    // --- 1 Backend ---
+    // --- Backend ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -680,7 +713,7 @@ void buildPages() {
         makeLabel(L"Uses fixed synthetic text, never your clipboard.",
                   x + 165, y + 428, w - 165, kBackendStatus),
     };
-    g.pages[1].insert(g.pages[1].end(), controls.begin(), controls.end());
+    g.pages[kPageBackend].insert(g.pages[kPageBackend].end(), controls.begin(), controls.end());
     }
     CheckDlgButton(g.hwnd, s.backend == TranslationBackend::BuiltIn ? kBackendBuiltIn
                         : s.backend == TranslationBackend::Ollama ? kBackendOllama : kBackendOpenAI, BST_CHECKED);
@@ -699,7 +732,58 @@ void buildPages() {
     SetWindowPos(ctrl(kPrivacyHint), nullptr,
                  px(x + 20), px(y + 391), px(w - 20), px(35), SWP_NOZORDER);
 
-    // --- 2 Language ---
+    // --- Explain ---
+    y = 82;
+    {
+    std::vector<HWND> controls = {
+        makeLabel(L"EXPLANATION MODEL", x, y, w, -1, true),
+        make(L"BUTTON", L"Same as translation", WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
+             x, y + 26, 300, 22, kExplainFollow),
+        makeLabel(L"", x + 20, y + 50, w - 20, kExplainFollowHint),
+        make(L"BUTTON", L"Local (Ollama)", WS_TABSTOP | BS_AUTORADIOBUTTON, x, y + 92, 300, 22, kExplainOllama),
+        makeLabel(L"Ollama model", x + 20, y + 122, 90, kExplainOllamaModelLabel),
+        make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 118, 250, 30, kExplainOllamaModel),
+        make(L"BUTTON", L"OpenAI-compatible API", WS_TABSTOP | BS_AUTORADIOBUTTON, x, y + 158, 300, 22, kExplainOpenAI),
+        makeLabel(L"Base URL", x + 20, y + 188, 90, kExplainOaiUrlLabel),
+        make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 184, 400, 30, kExplainOaiUrl),
+        makeLabel(L"API key", x + 20, y + 222, 90, kExplainOaiKeyLabel),
+        make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD, x + 120, y + 218, 400, 30, kExplainOaiKey),
+        makeLabel(L"API model", x + 20, y + 256, 90, kExplainOaiModelLabel),
+        make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 252, 280, 30, kExplainOaiModel),
+        makeLabel(L"Empty fields reuse the translation settings. The translation API key is reused only "
+                  L"when the base URL is the same. Explained text is sent to this endpoint.",
+                  x + 20, y + 288, w - 20, kExplainOaiHint),
+        makeLabel(L"DETAIL", x, y + 338, w, -1, true),
+        makeLabel(L"Explanation detail:", x, y + 367, 130, kExplainDetailLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 364, 230, 200, kExplainDetail),
+        makeLabel(L"Concise: definition, meaning in context, one example. "
+                  L"Detailed: adds word origin, related terms and more examples.",
+                  x, y + 400, w, kExplainDetailHint),
+    };
+    g.pages[kPageExplain].insert(g.pages[kPageExplain].end(), controls.begin(), controls.end());
+    }
+    CheckDlgButton(g.hwnd, s.explainBackend == ExplainBackend::Ollama ? kExplainOllama
+                        : s.explainBackend == ExplainBackend::OpenAI ? kExplainOpenAI : kExplainFollow, BST_CHECKED);
+    SetWindowTextW(ctrl(kExplainOllamaModel), util::Widen(s.explainOllamaModel).c_str());
+    SetWindowTextW(ctrl(kExplainOaiUrl), util::Widen(s.explainOpenAIBaseURL).c_str());
+    SetWindowTextW(ctrl(kExplainOaiKey), util::Widen(s.explainOpenAIKey).c_str());
+    SetWindowTextW(ctrl(kExplainOaiModel), util::Widen(s.explainOpenAIModel).c_str());
+    SendMessageW(ctrl(kExplainOllamaModel), EM_SETCUEBANNER, TRUE, (LPARAM)L"Empty = translation model");
+    SendMessageW(ctrl(kExplainOaiUrl), EM_SETCUEBANNER, TRUE, (LPARAM)L"Empty = translation base URL");
+    SendMessageW(ctrl(kExplainOaiModel), EM_SETCUEBANNER, TRUE, (LPARAM)L"Empty = translation model");
+    {
+        HWND detail = ctrl(kExplainDetail);
+        SendMessageW(detail, CB_ADDSTRING, 0, (LPARAM)L"Concise");
+        SendMessageW(detail, CB_ADDSTRING, 0, (LPARAM)L"Detailed");
+        SendMessageW(detail, CB_SETCURSEL, s.explainDetail == ExplainDetail::Detailed ? 1 : 0, 0);
+    }
+    updateExplainControls();
+    // 提示文字两行高（内置模型警告也可能折行）
+    SetWindowPos(ctrl(kExplainFollowHint), nullptr, px(x + 20), px(y + 50), px(w - 20), px(36), SWP_NOZORDER);
+    SetWindowPos(ctrl(kExplainOaiHint), nullptr, px(x + 20), px(y + 288), px(w - 20), px(40), SWP_NOZORDER);
+    SetWindowPos(ctrl(kExplainDetailHint), nullptr, px(x), px(y + 400), px(w), px(40), SWP_NOZORDER);
+
+    // --- Language ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -713,7 +797,7 @@ void buildPages() {
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 140, y + 116, 240, 200, kRewriteDir),
         makeLabel(L"", x, y + 156, w, kLangWarn),
     };
-    g.pages[2].insert(g.pages[2].end(), controls.begin(), controls.end());
+    g.pages[kPageLanguage].insert(g.pages[kPageLanguage].end(), controls.begin(), controls.end());
     }
     fillLanguageCombo(ctrl(kNative), s.nativeLanguage);
     fillLanguageCombo(ctrl(kForeign), s.foreignLanguage);
@@ -723,7 +807,7 @@ void buildPages() {
     // 警告区两行高
     SetWindowPos(ctrl(kLangWarn), nullptr, px(x), px(y + 156), px(w), px(40), SWP_NOZORDER);
 
-    // --- 3 Shortcuts ---
+    // --- Shortcuts ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -739,30 +823,36 @@ void buildPages() {
         make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 68, 155, 24, kHkSpeak),
         make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 69, 80, 22, kSpeakWin),
         make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 68, 64, 24, kHkSpeakClear),
-        makeLabel(L"Translate action:", x, y + 110, 180, kReadActionLabel),
-        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 106, 300, 220, kReadAction),
-        makeLabel(L"Rewrite action:", x, y + 144, 180, kRewriteActionLabel),
-        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 140, 300, 220, kRewriteAction),
-        make(L"BUTTON", L"Restore defaults", WS_TABSTOP | BS_PUSHBUTTON, x, y + 184, 120, 28, kHkRestoreDefaults),
-        make(L"BUTTON", L"Verify shortcuts", WS_TABSTOP | BS_PUSHBUTTON, x + 130, y + 184, 120, 28, kHkVerify),
+        makeLabel(L"Explain term:", x, y + 106, 180, kHkExplainLabel),
+        make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 102, 155, 24, kHkExplain),
+        make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 103, 80, 22, kExplainWin),
+        make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 102, 64, 24, kHkExplainClear),
+        makeLabel(L"Translate action:", x, y + 144, 180, kReadActionLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 140, 300, 220, kReadAction),
+        makeLabel(L"Rewrite action:", x, y + 178, 180, kRewriteActionLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 174, 300, 220, kRewriteAction),
+        make(L"BUTTON", L"Restore defaults", WS_TABSTOP | BS_PUSHBUTTON, x, y + 218, 120, 28, kHkRestoreDefaults),
+        make(L"BUTTON", L"Verify shortcuts", WS_TABSTOP | BS_PUSHBUTTON, x + 130, y + 218, 120, 28, kHkVerify),
         makeLabel(L"Changes apply immediately. Keep at least one shortcut; configured shortcuts must be different. "
                   L"Press the read-aloud shortcut again to stop.",
-                  x, y + 224, w, kHkNote),
+                  x, y + 258, w, kHkNote),
     };
-    g.pages[3].insert(g.pages[3].end(), controls.begin(), controls.end());
+    g.pages[kPageShortcuts].insert(g.pages[kPageShortcuts].end(), controls.begin(), controls.end());
     }
     SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
     SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, hotkeyToControl(s.rewriteShortcut), 0);
     SendMessageW(ctrl(kHkSpeak), HKM_SETHOTKEY, hotkeyToControl(s.speakShortcut), 0);
+    SendMessageW(ctrl(kHkExplain), HKM_SETHOTKEY, hotkeyToControl(s.explainShortcut), 0);
     CheckDlgButton(g.hwnd, kReadWin, s.readShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(g.hwnd, kRewriteWin, s.rewriteShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(g.hwnd, kSpeakWin, s.speakShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(g.hwnd, kExplainWin, s.explainShortcut.modifiers & MOD_WIN ? BST_CHECKED : BST_UNCHECKED);
     updateShortcutControls();
-    SetWindowPos(ctrl(kHkNote), nullptr, px(x), px(y + 224), px(w), px(40), SWP_NOZORDER);
+    SetWindowPos(ctrl(kHkNote), nullptr, px(x), px(y + 258), px(w), px(40), SWP_NOZORDER);
     fillShortcutActionCombo(ctrl(kReadAction), s.readShortcutAction);
     fillShortcutActionCombo(ctrl(kRewriteAction), s.rewriteShortcutAction);
 
-    // --- 4 Behavior ---
+    // --- Behavior ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -789,7 +879,7 @@ void buildPages() {
                   L"Add voices in Windows Settings → Time & language → Speech.",
                   x, y + 334, w, kSpeechHint),
     };
-    g.pages[4].insert(g.pages[4].end(), controls.begin(), controls.end());
+    g.pages[kPageBehavior].insert(g.pages[kPageBehavior].end(), controls.begin(), controls.end());
     }
     {
         HWND trig = ctrl(kTrigger);
@@ -816,7 +906,7 @@ void buildPages() {
     CheckDlgButton(g.hwnd, kAutoSpeak, s.autoSpeakTranslation ? BST_CHECKED : BST_UNCHECKED);
     SetWindowPos(ctrl(kSpeechHint), nullptr, px(x), px(y + 334), px(w), px(40), SWP_NOZORDER);
 
-    // --- 5 Skip Apps ---
+    // --- Skip Apps ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -827,12 +917,12 @@ void buildPages() {
         makeLabel(L"TypeTide stays inactive in these apps (executable name, e.g. notepad.exe or code.exe).",
                   x, y + 284, w, kSkipHint),
     };
-    g.pages[5].insert(g.pages[5].end(), controls.begin(), controls.end());
+    g.pages[kPageSkipApps].insert(g.pages[kPageSkipApps].end(), controls.begin(), controls.end());
     }
     for (auto& app : s.skipApps)
         SendMessageW(ctrl(kSkipList), LB_ADDSTRING, 0, (LPARAM)app.c_str());
 
-    // --- 6 Diagnostics ---
+    // --- Diagnostics ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -843,11 +933,11 @@ void buildPages() {
         make(L"BUTTON", L"Export report…", WS_TABSTOP | BS_PUSHBUTTON, x, y + 92, 130, 30, kDiagExport),
         make(L"BUTTON", L"Clear diagnostics", WS_TABSTOP | BS_PUSHBUTTON, x + 142, y + 92, 130, 30, kDiagClear),
     };
-    g.pages[6].insert(g.pages[6].end(), controls.begin(), controls.end());
+    g.pages[kPageDiagnostics].insert(g.pages[kPageDiagnostics].end(), controls.begin(), controls.end());
     }
     SetWindowPos(ctrl(kDiagPrivacy), nullptr, px(x), px(y), px(w), px(40), SWP_NOZORDER);
 
-    // --- 7 About ---
+    // --- About ---
     y = 82;
     {
     std::vector<HWND> controls = {
@@ -861,7 +951,7 @@ void buildPages() {
              L"<a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>",
              WS_TABSTOP, x, y + 84, w, 22, kAboutLinks),
     };
-    g.pages[7].insert(g.pages[7].end(), controls.begin(), controls.end());
+    g.pages[kPageAbout].insert(g.pages[kPageAbout].end(), controls.begin(), controls.end());
     }
     // 描述区两行高
     SetWindowPos(ctrl(kAboutDesc), nullptr, px(x), px(y + 28), px(w), px(40), SWP_NOZORDER);
@@ -904,7 +994,7 @@ void layoutForClientSize(int width, int height) {
             int controlHeight = r.bottom - r.top;
             const int rightGap = g.clientWidth - r.right;
             const int id = GetDlgCtrlID(control);
-            if (rightGap <= px(48) || (id >= kPageTitle0 && id <= kPageTitle7))
+            if (rightGap <= px(48) || (id >= kPageTitle0 && id <= kPageTitle8))
                 controlWidth = std::max(px(80), controlWidth + dx);
             if (id == kSkipList)
                 controlHeight = std::max(px(120), controlHeight + dy);
@@ -951,6 +1041,7 @@ void onCommand(int id, int code) {
         s.backend = id == kBackendBuiltIn ? TranslationBackend::BuiltIn
                   : id == kBackendOllama ? TranslationBackend::Ollama : TranslationBackend::OpenAI;
         updateBackendEnabled();
+        updateExplainControls();
         break;
     case kBuiltInDownload:
         if (g.modelDownloadCancel) {
@@ -1008,6 +1099,34 @@ void onCommand(int id, int code) {
         if (code != EN_CHANGE) return;
         s.openAIModel = util::Narrow(editText(ctrl(kOaiModel)));
         break;
+    case kExplainFollow:
+    case kExplainOllama:
+    case kExplainOpenAI:
+        s.explainBackend = id == kExplainFollow ? ExplainBackend::Follow
+                         : id == kExplainOllama ? ExplainBackend::Ollama : ExplainBackend::OpenAI;
+        updateExplainControls();
+        break;
+    case kExplainOllamaModel:
+        if (code != EN_CHANGE) return;
+        s.explainOllamaModel = util::Narrow(editText(ctrl(kExplainOllamaModel)));
+        break;
+    case kExplainOaiUrl:
+        if (code != EN_CHANGE) return;
+        s.explainOpenAIBaseURL = util::Narrow(editText(ctrl(kExplainOaiUrl)));
+        break;
+    case kExplainOaiKey:
+        if (code != EN_KILLFOCUS) return;
+        s.explainOpenAIKey = util::Narrow(editText(ctrl(kExplainOaiKey)));
+        break;
+    case kExplainOaiModel:
+        if (code != EN_CHANGE) return;
+        s.explainOpenAIModel = util::Narrow(editText(ctrl(kExplainOaiModel)));
+        break;
+    case kExplainDetail:
+        if (code != CBN_SELCHANGE) return;
+        s.explainDetail = SendMessageW(ctrl(kExplainDetail), CB_GETCURSEL, 0, 0) == 1
+            ? ExplainDetail::Detailed : ExplainDetail::Concise;
+        break;
     case kBackendTest:
         EnableWindow(ctrl(kBackendTest), FALSE);
         SetWindowTextW(ctrl(kBackendTest), L"Testing…");
@@ -1059,14 +1178,17 @@ void onCommand(int id, int code) {
         s.readShortcut = {MOD_ALT, 'D'};
         s.rewriteShortcut = {MOD_ALT, 'R'};
         s.speakShortcut = {MOD_ALT, 'S'};
+        s.explainShortcut = {MOD_ALT, 'E'};
         s.readShortcutAction = ShortcutAction::SmartPopup;
         s.rewriteShortcutAction = ShortcutAction::SmartReplace;
         SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
         SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, hotkeyToControl(s.rewriteShortcut), 0);
         SendMessageW(ctrl(kHkSpeak), HKM_SETHOTKEY, hotkeyToControl(s.speakShortcut), 0);
+        SendMessageW(ctrl(kHkExplain), HKM_SETHOTKEY, hotkeyToControl(s.explainShortcut), 0);
         CheckDlgButton(g.hwnd, kReadWin, BST_UNCHECKED);
         CheckDlgButton(g.hwnd, kRewriteWin, BST_UNCHECKED);
         CheckDlgButton(g.hwnd, kSpeakWin, BST_UNCHECKED);
+        CheckDlgButton(g.hwnd, kExplainWin, BST_UNCHECKED);
         fillShortcutActionCombo(ctrl(kReadAction), s.readShortcutAction);
         fillShortcutActionCombo(ctrl(kRewriteAction), s.rewriteShortcutAction);
         updateShortcutControls();
@@ -1079,7 +1201,7 @@ void onCommand(int id, int code) {
         MessageBoxW(g.hwnd,
                     g.shortcutsReady ? L"Every configured shortcut is registered and ready."
                                      : (!s.readShortcut.isConfigured() && !s.rewriteShortcut.isConfigured() &&
-                                        !s.speakShortcut.isConfigured()
+                                        !s.speakShortcut.isConfigured() && !s.explainShortcut.isConfigured()
                                         ? L"Set at least one shortcut so TypeTide can be triggered from the keyboard."
                                         : L"One or more shortcuts are unavailable. Choose a different combination."),
                     L"TypeTide — shortcut verification",
@@ -1173,7 +1295,7 @@ void onCommand(int id, int code) {
         break;
 
     default:
-        // 三个快捷键行（HOTKEY / Win / Clear）
+        // 快捷键行（HOTKEY / Win / Clear）
         if (handleShortcutRow(id, code) != RowResult::Changed) return;
         updateShortcutControls();
         reapply = true;
@@ -1311,7 +1433,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetTextColor(item->hDC, textColor());
         SelectObject(item->hDC, g.font);
         RECT tr = item->rcItem;
-        if (g.tabImages && item->itemID < 8) {
+        if (g.tabImages && item->itemID < (UINT)kPageCount) {
             ImageList_Draw(g.tabImages, static_cast<int>(item->itemID), item->hDC,
                            item->rcItem.left + px(16), item->rcItem.top + px(13), ILD_TRANSPARENT);
         }
@@ -1451,9 +1573,9 @@ void open(HWND appWindow) {
     SendMessageW(tab, WM_SETFONT, (WPARAM)g.font, TRUE);
     SendMessageW(tab, LB_SETITEMHEIGHT, 0, px(42));
     g.tabImages = createTabImages();
-    const wchar_t* names[] = {L"General", L"Translation", L"Languages", L"Shortcuts",
+    const wchar_t* names[] = {L"General", L"Translation", L"Explain", L"Languages", L"Shortcuts",
                               L"Behavior", L"Excluded apps", L"Diagnostics", L"About"};
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < kPageCount; ++i) {
         SendMessageW(tab, LB_ADDSTRING, 0, (LPARAM)names[i]);
     }
     SendMessageW(tab, LB_SETCURSEL, 0, 0);

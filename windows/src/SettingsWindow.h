@@ -1,6 +1,6 @@
 //
 //  SettingsWindow.h — 设置窗口（对应 macOS 的 SettingsView）。
-//  Tab 页：General / Backend / Language / Shortcuts / Behavior / Skip Apps / About。
+//  Tab 页：General / Backend / Explain / Language / Shortcuts / Behavior / Skip Apps / Diagnostics / About。
 //  所有更改即改即存。
 //
 #pragma once
