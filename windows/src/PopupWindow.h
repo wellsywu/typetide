@@ -8,6 +8,9 @@
 #include <functional>
 #include <string>
 
+/// 弹窗模式：翻译 / 名词解释（同一窗口，正文缓冲区共用）
+enum class PopupMode { Translation, Explanation };
+
 class PopupWindow {
 public:
     static PopupWindow& shared();
@@ -33,6 +36,10 @@ public:
     const std::wstring& translation() const { return translation_; }
     Language target() const { return target_; }
 
+    /// 切换弹窗模式（标题、按钮随之变化；正文缓冲区共用）
+    void setMode(PopupMode mode);
+    PopupMode mode() const { return mode_; }
+
     /// 点击 Replace（App 负责关弹窗 + 替换）
     std::function<void()> onReplace;
     /// 弹窗里改选目标语言
@@ -43,16 +50,24 @@ public:
     std::function<void()> onSpeak;
     /// 弹窗关闭（App 取消未完成的流）
     std::function<void()> onClosed;
+    /// 翻译模式点 Explain（解释原文）
+    std::function<void()> onExplain;
+    /// 解释模式点 Translation（回到译文）
+    std::function<void()> onShowTranslation;
 
 private:
     PopupWindow() = default;
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
-    enum class Region { None, Close, Lang, Listen, Copy, Replace, Retry };
+    enum class Region { None, Close, Lang, Listen, Copy, Replace, Retry, Switch };
 
     void layoutAndResize();
     bool showListen() const;
+    /// Explain / Translation 切换按钮是否可见（完整结果 + 对应回调已设置）
+    bool showSwitch() const;
+    /// Replace 只在翻译模式出现（解释文本不能替换回原文）
+    bool replaceVisible() const { return showReplace_ && mode_ == PopupMode::Translation; }
     void paint(HDC dc);
     Region hitTest(POINT pt) const;
     void showLangMenu();
@@ -64,6 +79,7 @@ private:
     RECT anchor_{};
     bool placedAbove_ = false;
     bool showReplace_ = false;
+    PopupMode mode_ = PopupMode::Translation;
     bool dark_ = false;
     bool highContrast_ = false;
     UINT dpi_ = 96;
@@ -98,7 +114,7 @@ private:
     POINT dragStartWindow_{};
     bool inDragArea(POINT pt) const;
 
-    RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{};
+    RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{}, rcSwitch_{};
     HFONT fontHeader_ = nullptr, fontBody_ = nullptr, fontSmall_ = nullptr;
 
     int mouseHookId_ = 0, keyHookId_ = 0;

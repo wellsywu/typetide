@@ -62,6 +62,7 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     target_ = target;
     anchor_ = anchor;
     showReplace_ = showReplace;
+    mode_ = PopupMode::Translation;
     hover_ = Region::None;
     dragging_ = false;
     userMoved_ = false;
@@ -186,6 +187,19 @@ bool PopupWindow::showListen() const {
     return static_cast<bool>(onSpeak) && finished_ && !translation_.empty() && error_.empty();
 }
 
+void PopupWindow::setMode(PopupMode mode) {
+    mode_ = mode;
+    if (!hwnd_) return;
+    layoutAndResize();
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+bool PopupWindow::showSwitch() const {
+    if (!finished_ || translation_.empty() || !error_.empty()) return false;
+    return mode_ == PopupMode::Translation ? static_cast<bool>(onExplain)
+                                           : static_cast<bool>(onShowTranslation);
+}
+
 void PopupWindow::updateFonts() {
     if (fontHeader_) DeleteObject(fontHeader_);
     if (fontBody_) DeleteObject(fontBody_);
@@ -209,11 +223,15 @@ void PopupWindow::layoutAndResize() {
     MONITORINFO sizeInfo{sizeof(sizeInfo)};
     GetMonitorInfoW(sizeMon, &sizeInfo);
     const int workWidth = sizeInfo.rcWork.right - sizeInfo.rcWork.left;
+    const int padX = px(ui::spacing::Large);
     width_ = std::clamp(workWidth / 3, px(ui::control::PopupMinWidth),
                         px(ui::control::PopupMaxWidth));
+    // 按钮行（Explain + Listen + Copy + Replace）在最窄弹窗里也要放得下
+    const int buttonRowW = padX * 2 + px(70) + (replaceVisible() ? px(84 + 10) : 0) +
+                           (showListen() ? px(84 + 10) : 0) + (showSwitch() ? px(96 + 10) : 0);
+    width_ = std::max(width_, buttonRowW);
     const int width = width_;
     const int headerH = px(36);
-    const int padX = px(ui::spacing::Large);
     const int padY = px(ui::spacing::Medium);
     const int contentW = width - padX * 2;
 
@@ -265,17 +283,18 @@ void PopupWindow::layoutAndResize() {
     rcLang_ = {rcClose_.left - px(10) - langW, (headerH - chipH) / 2, rcClose_.left - px(10), (headerH + chipH) / 2};
 
     int btnY = height - padY - btnH;
-    int replaceW = showReplace_ ? px(84) : 0;
+    int replaceW = replaceVisible() ? px(84) : 0;
     int copyW = px(70);
     int listenW = px(84);
     rcListen_ = {};
+    rcSwitch_ = {};
     if (!error_.empty() && onRetry) {
         rcCopy_ = rcReplace_ = RECT{};
         rcRetry_ = {width - padX - px(76), btnY, width - padX, btnY + btnH};
     } else if (hasButtons) {
         rcRetry_ = {};
         int x = width - padX;
-        if (showReplace_) {
+        if (replaceVisible()) {
             rcReplace_ = {x - replaceW, btnY, x, btnY + btnH};
             x = rcReplace_.left - px(10);
         } else {
@@ -284,6 +303,10 @@ void PopupWindow::layoutAndResize() {
         rcCopy_ = {x - copyW, btnY, x, btnY + btnH};
         if (showListen())
             rcListen_ = {rcCopy_.left - px(10) - listenW, btnY, rcCopy_.left - px(10), btnY + btnH};
+        const int switchW = px(96);
+        const LONG switchRight = showListen() ? rcListen_.left - px(10) : rcCopy_.left - px(10);
+        if (showSwitch())
+            rcSwitch_ = {switchRight - switchW, btnY, switchRight, btnY + btnH};
     } else {
         rcCopy_ = rcReplace_ = rcRetry_ = RECT{};
     }
@@ -344,7 +367,8 @@ void PopupWindow::paint(HDC dc) {
     brand::DrawMark(dc, rcMark, ui::Accent);
     SetTextColor(dc, th.secondary);
     RECT rcBrand{rcMark.right + px(4), 0, client.right, headerH};
-    DrawTextW(dc, L"TypeTide", -1, &rcBrand, DT_SINGLELINE | DT_VCENTER);
+    DrawTextW(dc, mode_ == PopupMode::Explanation ? L"TypeTide · Explain" : L"TypeTide", -1, &rcBrand,
+              DT_SINGLELINE | DT_VCENTER);
 
     // 目标语言 chip
     {
@@ -446,7 +470,7 @@ void PopupWindow::paint(HDC dc) {
         RECT progress{clipText.left, clipText.bottom - px(18), clipText.right, clipText.bottom};
         if (translation_.empty()) {
             progress.right -= px(34);
-            DrawTextW(dc, L"Translating", -1, &progress,
+            DrawTextW(dc, mode_ == PopupMode::Explanation ? L"Explaining" : L"Translating", -1, &progress,
                       DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         }
         const int activeDot = static_cast<int>((tideTick_ / 2) % 3);
@@ -501,10 +525,13 @@ void PopupWindow::paint(HDC dc) {
         DrawTextW(dc, label, -1, (RECT*)&r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     };
     if (!translation_.empty() && error_.empty()) {
+        if (showSwitch())
+            drawButton(rcSwitch_, mode_ == PopupMode::Translation ? L"📖 Explain" : L"Translation",
+                       false, hover_ == Region::Switch);
         if (showListen())
             drawButton(rcListen_, speaking_ ? L"■ Stop" : L"🔊 Listen", false, hover_ == Region::Listen);
         drawButton(rcCopy_, copiedFlash_ ? L"Copied ✓" : L"Copy", false, hover_ == Region::Copy);
-        if (showReplace_) drawButton(rcReplace_, L"Replace", true, hover_ == Region::Replace);
+        if (replaceVisible()) drawButton(rcReplace_, L"Replace", true, hover_ == Region::Replace);
     }
     if (!error_.empty() && onRetry)
         drawButton(rcRetry_, L"Retry", true, hover_ == Region::Retry);
@@ -515,8 +542,9 @@ PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
     if (PtInRect(&rcLang_, pt)) return Region::Lang;
     if (rcListen_.right > rcListen_.left && PtInRect(&rcListen_, pt)) return Region::Listen;
     if (rcCopy_.right > rcCopy_.left && PtInRect(&rcCopy_, pt)) return Region::Copy;
-    if (showReplace_ && rcReplace_.right > rcReplace_.left && PtInRect(&rcReplace_, pt)) return Region::Replace;
+    if (replaceVisible() && rcReplace_.right > rcReplace_.left && PtInRect(&rcReplace_, pt)) return Region::Replace;
     if (rcRetry_.right > rcRetry_.left && PtInRect(&rcRetry_, pt)) return Region::Retry;
+    if (rcSwitch_.right > rcSwitch_.left && PtInRect(&rcSwitch_, pt)) return Region::Switch;
     return Region::None;
 }
 
@@ -653,6 +681,13 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case Region::Retry:
             if (onRetry) onRetry();
             return 0;
+        case Region::Switch: {
+            // 先拷贝再调用：回调内部会重设 onExplain / onShowTranslation，
+            // 直接调用成员 std::function 会在执行中析构自身（use-after-free）。
+            auto callback = mode_ == PopupMode::Translation ? onExplain : onShowTranslation;
+            if (callback) callback();
+            return 0;
+        }
         default:
             if (inDragArea(pt)) {
                 RECT wr{};
