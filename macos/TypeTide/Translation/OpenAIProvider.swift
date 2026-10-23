@@ -56,7 +56,7 @@ struct OpenAIProvider: TranslationProvider {
                     "stream": true,
                     "temperature": 0.3,
                     "messages": [
-                        ["role": "system", "content": TranslationPrompt.system(target: request.target, source: request.source, style: request.style)],
+                        ["role": "system", "content": TranslationPrompt.system(for: request)],
                         ["role": "user", "content": request.text]
                     ]
                 ]
@@ -87,6 +87,13 @@ struct OpenAIProvider: TranslationProvider {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+}
+
+extension OpenAIProvider {
+    /// 按解析后的配置档构造
+    init(profile: ModelProfile) {
+        self.init(baseURL: profile.openAIBaseURL, apiKey: profile.openAIKey, model: profile.model)
     }
 }
 

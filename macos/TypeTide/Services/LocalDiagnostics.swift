@@ -11,6 +11,7 @@ import Foundation
 enum DiagnosticEventName: String, Codable {
     case selectionCapture
     case translation
+    case explanation
     case replacement
     case shortcutRegistration
     case backendHealthCheck

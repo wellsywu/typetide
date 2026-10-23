@@ -24,9 +24,16 @@ struct BackendSettings: Equatable {
     let openAIKey: String
     let openAIModel: String
 
+    /// 当前翻译设置；只在翻译后端是 OpenAI 兼容时读 Keychain
     static var current: BackendSettings {
+        current(includingOpenAIKey: AppSettings.backend == .openai)
+    }
+
+    /// includingOpenAIKey = false 时不读 Keychain（Key 置空），避免无关请求触发钥匙串访问
+    static func current(includingOpenAIKey: Bool) -> BackendSettings {
         BackendSettings(backend: AppSettings.backend, ollamaModel: AppSettings.ollamaModel,
-                        openAIBaseURL: AppSettings.openAIBaseURL, openAIKey: AppSettings.openAIKey,
+                        openAIBaseURL: AppSettings.openAIBaseURL,
+                        openAIKey: includingOpenAIKey ? AppSettings.openAIKey : "",
                         openAIModel: AppSettings.openAIModel)
     }
 }
@@ -39,16 +46,32 @@ struct ExplainSettings: Equatable {
     let openAIKey: String
     let openAIModel: String
 
+    /// 当前解释设置；只在解释后端是 OpenAI 兼容时读 Keychain
     static var current: ExplainSettings {
-        ExplainSettings(backend: AppSettings.explainBackend, ollamaModel: AppSettings.explainOllamaModel,
-                        openAIBaseURL: AppSettings.explainOpenAIBaseURL, openAIKey: AppSettings.explainOpenAIKey,
-                        openAIModel: AppSettings.explainOpenAIModel)
+        let backend = AppSettings.explainBackend
+        return ExplainSettings(backend: backend, ollamaModel: AppSettings.explainOllamaModel,
+                               openAIBaseURL: AppSettings.explainOpenAIBaseURL,
+                               openAIKey: backend == .openai ? AppSettings.explainOpenAIKey : "",
+                               openAIModel: AppSettings.explainOpenAIModel)
     }
 }
 
 enum ModelProfileResolver {
     static let builtInCannotExplain =
         "The built-in model can only translate. Choose Ollama or an OpenAI-compatible API in Explain settings."
+
+    /// 按当前设置解析解释配置档（只读需要的 Keychain 条目）
+    static func currentExplain() throws -> ModelProfile {
+        let e = ExplainSettings.current
+        // 是否需要翻译 Key：follow 看翻译后端；openai 可能沿用翻译 Key；ollama 不需要任何 Key
+        let needsTranslationKey: Bool
+        switch e.backend {
+        case .follow: needsTranslationKey = AppSettings.backend == .openai
+        case .openai: needsTranslationKey = true
+        case .ollama: needsTranslationKey = false
+        }
+        return try explain(e, translation: .current(includingOpenAIKey: needsTranslationKey))
+    }
 
     static func translation(_ s: BackendSettings) -> ModelProfile {
         switch s.backend {

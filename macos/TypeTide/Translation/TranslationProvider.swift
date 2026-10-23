@@ -39,6 +39,12 @@ enum TranslationError: LocalizedError {
     }
 }
 
+/// 请求要做的事：翻译 / 名词解释（解释时 target = 解释所用语言）
+enum TranslationTask: Equatable {
+    case translate
+    case explain(ExplainDetail)
+}
+
 /// 一次翻译请求
 struct TranslationRequest {
     let text: String
@@ -47,6 +53,8 @@ struct TranslationRequest {
     let target: Language
     /// 风格（仅改写用；读翻译为 faithful）
     var style: RewriteStyle = .faithful
+    /// 任务类型（默认翻译）
+    var task: TranslationTask = .translate
 }
 
 protocol TranslationProvider {
@@ -57,6 +65,26 @@ protocol TranslationProvider {
 
 /// 统一的提示词构造。支持风格（faithful 为纯翻译）。
 enum TranslationPrompt {
+    /// 按请求任务选择 system 提示词（OpenAI 兼容）
+    static func system(for request: TranslationRequest) -> String {
+        switch request.task {
+        case .translate:
+            return system(target: request.target, source: request.source, style: request.style)
+        case .explain(let detail):
+            return ExplainPrompt.system(language: request.target, detail: detail, text: request.text)
+        }
+    }
+
+    /// 按请求任务选择纯 generate 提示词（Ollama）
+    static func plain(for request: TranslationRequest) -> String {
+        switch request.task {
+        case .translate:
+            return plain(request.text, target: request.target, source: request.source, style: request.style)
+        case .explain(let detail):
+            return ExplainPrompt.plain(request.text, language: request.target, detail: detail)
+        }
+    }
+
     static func system(target: Language, source: Language?, style: RewriteStyle = .faithful) -> String {
         let from = source?.promptName ?? "the detected language"
         let styleLine = style.instruction.map { " " + $0 } ?? ""

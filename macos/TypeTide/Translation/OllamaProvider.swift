@@ -35,7 +35,7 @@ struct OllamaProvider: TranslationProvider {
                     continuation.finish(throwing: TranslationError.notConfigured("Invalid Ollama host"))
                     return
                 }
-                let prompt = TranslationPrompt.plain(request.text, target: request.target, source: request.source, style: request.style)
+                let prompt = TranslationPrompt.plain(for: request)
                 do {
                     do {
                         try await performOllamaRequest(
@@ -62,6 +62,11 @@ struct OllamaProvider: TranslationProvider {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+}
+
+extension OllamaProvider {
+    /// 按解析后的配置档构造（host/port 仍取全局 Ollama 设置）
+    init(profile: ModelProfile) { self.init(model: profile.model) }
 }
 
 private struct OllamaHTTPError: Error {

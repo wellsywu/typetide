@@ -24,6 +24,10 @@ struct LocalTranslationProvider: TranslationProvider {
 @MainActor
 enum LocalTranslationPrompt {
     static func make(_ request: TranslationRequest) throws -> String {
+        // TranslateGemma 只会翻译，不能做名词解释
+        guard request.task == .translate else {
+            throw TranslationError.notConfigured(ModelProfileResolver.builtInCannotExplain)
+        }
         guard request.style == .faithful else {
             throw TranslationError.notConfigured("The built-in model supports Faithful translation. Choose Faithful in Behavior settings, or use Ollama/API for other writing styles.")
         }
