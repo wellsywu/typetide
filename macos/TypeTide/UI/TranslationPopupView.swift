@@ -129,6 +129,7 @@ struct TranslationPopupView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+        .background(PopupDragHandle())
     }
 
     /// 目标语言下拉：即时把当前译文重定向到任意语言（含第三种语言）
