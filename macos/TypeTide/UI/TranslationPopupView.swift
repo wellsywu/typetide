@@ -2,7 +2,7 @@
 //  TranslationPopupView.swift
 //  TypeTide
 //
-//  划词翻译弹窗内容（流式展示）。
+//  划词翻译 / 名词解释弹窗内容（流式展示；两种模式共用同一窗口）。
 //
 
 import SwiftUI
@@ -19,6 +19,11 @@ final class TranslationPopupModel: ObservableObject {
         case failed
     }
 
+    enum Mode: Equatable {
+        case translation
+        case explanation
+    }
+
     @Published var original: String
     @Published var translation: String = ""
     @Published var isLoading: Bool = true
@@ -30,6 +35,8 @@ final class TranslationPopupModel: ObservableObject {
     @Published var isSpeaking = false
     /// 按钮上方的一行提示（例如没有可用音色）
     @Published var notice: String?
+    /// 弹窗模式：翻译 / 名词解释（正文缓冲区共用 translation）
+    @Published var mode: Mode = .translation
 
     /// 复制译文
     var onCopy: (() -> Void)?
@@ -43,6 +50,10 @@ final class TranslationPopupModel: ObservableObject {
     var onSpeak: (() -> Void)?
     /// 弹窗关闭时取消仍在进行的请求
     var onDismiss: (() -> Void)?
+    /// 翻译模式点 Explain（解释原文；为 nil 时不显示）
+    var onExplain: (() -> Void)?
+    /// 解释模式点 Translation（回到译文；为 nil 时不显示）
+    var onShowTranslation: (() -> Void)?
 
     init(original: String, target: Language) {
         self.original = original
@@ -109,7 +120,7 @@ struct TranslationPopupView: View {
                 .scaledToFit()
                 .frame(width: 14, height: 14)
                 .foregroundStyle(TypeTideTheme.accent)
-            Text("TypeTide")
+            Text(model.mode == .explanation ? "TypeTide · Explain" : "TypeTide")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -169,6 +180,23 @@ struct TranslationPopupView: View {
         model.tidePhase == .settling || model.tidePhase == .complete
     }
 
+    /// 解释模式且可回到译文（从翻译弹窗点 Explain 进入）
+    private var showsBackToTranslation: Bool {
+        model.mode == .explanation && model.onShowTranslation != nil
+    }
+
+    private var backToTranslationButton: some View {
+        Button {
+            model.onShowTranslation?()
+        } label: {
+            Label("Translation", systemImage: "character.bubble")
+                .font(.system(size: 12))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityHint("Shows the translation again")
+    }
+
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -178,17 +206,22 @@ struct TranslationPopupView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(TypeTideTheme.warning)
                         .fixedSize(horizontal: false, vertical: true)
-                    if model.onRetry != nil {
+                    if model.onRetry != nil || showsBackToTranslation {
                         HStack {
                             Spacer()
-                            Button {
-                                model.onRetry?()
-                            } label: {
-                                Label("Retry", systemImage: "arrow.clockwise")
-                                    .font(.system(size: 12))
+                            if showsBackToTranslation {
+                                backToTranslationButton
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            if model.onRetry != nil {
+                                Button {
+                                    model.onRetry?()
+                                } label: {
+                                    Label("Retry", systemImage: "arrow.clockwise")
+                                        .font(.system(size: 12))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
                         }
                     }
                 }
@@ -210,6 +243,20 @@ struct TranslationPopupView: View {
             if !model.translation.isEmpty && model.errorText == nil {
                 HStack(spacing: 10) {
                     Spacer()
+                    if model.mode == .translation, model.onExplain != nil, canSpeak {
+                        Button {
+                            model.onExplain?()
+                        } label: {
+                            Label("Explain", systemImage: "book")
+                                .font(.system(size: 12))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityHint("Explains the original text with the explanation model")
+                    }
+                    if showsBackToTranslation {
+                        backToTranslationButton
+                    }
                     if model.onSpeak != nil && canSpeak {
                         Button {
                             model.onSpeak?()
@@ -299,7 +346,9 @@ private struct TideTranslationText: View {
         }
         .frame(minHeight: 24)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(model.translation.isEmpty ? "Translating" : "Translation")
+        .accessibilityLabel(model.translation.isEmpty
+            ? (model.mode == .explanation ? "Explaining" : "Translating")
+            : (model.mode == .explanation ? "Explanation" : "Translation"))
         .accessibilityValue(model.translation.isEmpty ? model.original : model.translation)
         .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeInOut(duration: 0.28),
                    value: model.translation.isEmpty)

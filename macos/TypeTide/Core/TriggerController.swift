@@ -6,6 +6,7 @@
 //  - 读·划词翻译：快捷键 / 划词图标 / 自动 → 弹窗流式显示译文。
 //  - 写·输入改写：快捷键 → 译为目标语言 → 直接替换或先预览。
 //  - 朗读：快捷键朗读选中文字（再按停止）/ 弹窗 Listen / 翻译完成自动朗读。
+//  - 解释：快捷键 / 翻译弹窗 Explain → 用解释模型流式解释原文。
 //
 
 import AppKit
@@ -19,6 +20,7 @@ final class TriggerController {
     private let readHotkeyID: UInt32 = 1
     private let rewriteHotkeyID: UInt32 = 2
     private let speakHotkeyID: UInt32 = 3
+    private let explainHotkeyID: UInt32 = 4
     private let maximumInputCharacters = 5_000
 
     private var streamTask: Task<Void, Never>?
@@ -28,12 +30,14 @@ final class TriggerController {
     private(set) var readShortcutStatus: ShortcutRegistrationStatus = .inactive
     private(set) var rewriteShortcutStatus: ShortcutRegistrationStatus = .inactive
     private(set) var speakShortcutStatus: ShortcutRegistrationStatus = .inactive
+    private(set) var explainShortcutStatus: ShortcutRegistrationStatus = .inactive
 
     var shortcutsReady: Bool {
         ShortcutConfiguration.isReady([
             (AppSettings.readShortcut, readShortcutStatus),
             (AppSettings.rewriteShortcut, rewriteShortcutStatus),
             (AppSettings.speakShortcut, speakShortcutStatus),
+            (AppSettings.explainShortcut, explainShortcutStatus),
         ])
     }
 
@@ -59,6 +63,7 @@ final class TriggerController {
         readShortcutStatus = .inactive
         rewriteShortcutStatus = .inactive
         speakShortcutStatus = .inactive
+        explainShortcutStatus = .inactive
 
         guard AppSettings.isEnabled else {
             SpeechService.shared.stop()
@@ -68,10 +73,12 @@ final class TriggerController {
         let readShortcut = AppSettings.readShortcut
         let rewriteShortcut = AppSettings.rewriteShortcut
         let speakShortcut = AppSettings.speakShortcut
-        if ShortcutConfiguration.hasDuplicates([readShortcut, rewriteShortcut, speakShortcut]) {
+        let explainShortcut = AppSettings.explainShortcut
+        if ShortcutConfiguration.hasDuplicates([readShortcut, rewriteShortcut, speakShortcut, explainShortcut]) {
             readShortcutStatus = .duplicate
             rewriteShortcutStatus = .duplicate
             speakShortcutStatus = .duplicate
+            explainShortcutStatus = .duplicate
             return
         }
 
@@ -95,6 +102,13 @@ final class TriggerController {
             }
         } else {
             speakShortcutStatus = .notConfigured
+        }
+        if let explainShortcut {
+            explainShortcutStatus = GlobalShortcutCenter.shared.register(id: explainHotkeyID, shortcut: explainShortcut) { [weak self] in
+                Task { @MainActor in self?.handleExplain() }
+            }
+        } else {
+            explainShortcutStatus = .notConfigured
         }
 
         setupSelectionTrigger()
@@ -176,6 +190,14 @@ final class TriggerController {
             guard let self, let model else { return }
             self.speakPopupTranslation(model, toggle: true)
         }
+        configureReadTranslation(model, text: text, dir: dir)
+    }
+
+    /// 读弹窗的翻译模式：Replace / 改目标语言 / Explain 切换。
+    private func configureReadTranslation(_ model: TranslationPopupModel, text: String,
+                                          dir: (from: Language?, to: Language)) {
+        model.mode = .translation
+        model.onShowTranslation = nil
         model.onReplace = { [weak model] in
             guard let model, !model.translation.isEmpty else { return }
             Task { @MainActor in
@@ -190,8 +212,38 @@ final class TriggerController {
             self.runTranslationStream(text: text, from: dir.from, to: newTarget,
                                       style: .faithful, into: model)
         }
+        model.onExplain = { [weak self, weak model] in
+            guard let self, let model else { return }
+            // 记住当前译文语言（可能已在弹窗里改过），回到译文时沿用
+            let translatedTo = model.targetLanguage
+            self.configureExplanation(model, text: text) { [weak self, weak model] in
+                guard let self, let model else { return }
+                self.stopPopupSpeech()
+                model.targetLanguage = translatedTo
+                // 译文已缓存，回到译文几乎瞬时
+                self.configureReadTranslation(model, text: text, dir: (from: dir.from, to: translatedTo))
+            }
+        }
         runTranslationStream(text: text, from: dir.from, to: dir.to,
                              style: .faithful, into: model)
+    }
+
+    /// 弹窗切到解释模式；back 为 nil（快捷键直接进入）时不显示 Translation 按钮。
+    private func configureExplanation(_ model: TranslationPopupModel, text: String, back: (() -> Void)?) {
+        stopPopupSpeech()
+        let language = nativeLanguage
+        model.mode = .explanation
+        model.targetLanguage = language
+        model.onReplace = nil
+        model.onExplain = nil
+        model.onShowTranslation = back
+        model.onRetarget = { [weak self, weak model] newLanguage in
+            guard let self, let model else { return }
+            self.stopPopupSpeech()
+            model.targetLanguage = newLanguage
+            self.runExplanationStream(text: text, language: newLanguage, into: model)
+        }
+        runExplanationStream(text: text, language: language, into: model)
     }
 
     // MARK: - 方向决策与共用流式
@@ -207,26 +259,24 @@ final class TriggerController {
         return (route.source, route.target)
     }
 
-    /// 共用的流式翻译，把结果写入弹窗 model（读 / 改写预览 / 弹窗重定向复用）。
-    private func runTranslationStream(text: String, from: Language?, to: Language,
-                                      style: RewriteStyle, into model: TranslationPopupModel) {
+    /// 共用的流式输出（翻译 / 解释），把结果写入弹窗 model。
+    private func runPopupStream(into model: TranslationPopupModel, emptyMessage: String, autoSpeak: Bool,
+                                retry: @escaping () -> Void,
+                                makeStream: @escaping @MainActor () -> AsyncThrowingStream<String, Error>) {
         streamTask?.cancel()
-        model.onRetry = { [weak self, weak model] in
-            guard let self, let model else { return }
-            self.runTranslationStream(text: text, from: from, to: to, style: style, into: model)
-        }
+        model.onRetry = retry
         model.resetTranslation()
         streamTask = Task { @MainActor in
             do {
-                for try await delta in TranslationService.shared.stream(text: text, from: from, to: to, style: style) {
+                for try await delta in makeStream() {
                     if Task.isCancelled { return }
                     model.appendTranslation(delta)
                 }
                 model.finishTranslation()
                 if model.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    model.failTranslation("No translation returned")
+                    model.failTranslation(emptyMessage)
                 } else {
-                    if AppSettings.autoSpeakTranslation { speakPopupTranslation(model, toggle: false) }
+                    if autoSpeak && AppSettings.autoSpeakTranslation { speakPopupTranslation(model, toggle: false) }
                     try? await Task.sleep(for: .milliseconds(420))
                     if !Task.isCancelled { model.finishTide() }
                 }
@@ -234,6 +284,28 @@ final class TriggerController {
                 model.failTranslation((error as? TranslationError)?.errorDescription ?? error.localizedDescription)
             }
         }
+    }
+
+    /// 共用的流式翻译（读 / 改写预览 / 弹窗重定向复用）。
+    private func runTranslationStream(text: String, from: Language?, to: Language,
+                                      style: RewriteStyle, into model: TranslationPopupModel) {
+        runPopupStream(into: model, emptyMessage: "No translation returned", autoSpeak: true,
+                       retry: { [weak self, weak model] in
+                           guard let self, let model else { return }
+                           self.runTranslationStream(text: text, from: from, to: to, style: style, into: model)
+                       },
+                       makeStream: { TranslationService.shared.stream(text: text, from: from, to: to, style: style) })
+    }
+
+    /// 共用的流式名词解释（快捷键 / 弹窗 Explain / 改解释语言复用）。
+    private func runExplanationStream(text: String, language: Language, into model: TranslationPopupModel) {
+        let detail = AppSettings.explainDetail
+        runPopupStream(into: model, emptyMessage: "No explanation returned", autoSpeak: false,
+                       retry: { [weak self, weak model] in
+                           guard let self, let model else { return }
+                           self.runExplanationStream(text: text, language: language, into: model)
+                       },
+                       makeStream: { TranslationService.shared.explain(text: text, in: language, detail: detail) })
     }
 
     // MARK: - 写·输入改写
@@ -308,6 +380,45 @@ final class TriggerController {
                 }
             }
         }
+    }
+
+    // MARK: - 名词解释
+
+    /// 解释快捷键：取词 → 弹窗用解释模型流式解释（母语）
+    func handleExplain() {
+        guard AppSettings.isEnabled else { return }
+        guard AccessibilityPermission.isGranted else {
+            AccessibilityPermission.request()
+            return
+        }
+        guard !AppSettings.shouldSkipFrontmostApplication() else { return }
+        Task { @MainActor in
+            guard let cap = await SelectionCapture.readSelection() else {
+                presentCaptureFailure("Couldn’t read selected text. Select a word or phrase, then press the explain shortcut again.")
+                return
+            }
+            guard cap.text.count <= maximumInputCharacters else {
+                presentCaptureFailure("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).")
+                return
+            }
+            presentExplain(text: cap.text, element: cap.element, range: cap.range)
+        }
+    }
+
+    /// 显示解释弹窗并流式填充（快捷键直接进入，无 Translation 返回按钮）。
+    func presentExplain(text: String, element: AXUIElement?, range: CFRange?) {
+        let anchor = PopupPositioner.anchorRect(element: element, range: range)
+        SpeechService.shared.stop()
+        let model = PopupController.shared.show(original: text, target: nativeLanguage, anchor: anchor, onReplace: nil)
+        model.onDismiss = { [weak self] in
+            self?.streamTask?.cancel()
+            self?.stopPopupSpeech()
+        }
+        model.onSpeak = { [weak self, weak model] in
+            guard let self, let model else { return }
+            self.speakPopupTranslation(model, toggle: true)
+        }
+        configureExplanation(model, text: text, back: nil)
     }
 
     // MARK: - 朗读
