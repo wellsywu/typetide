@@ -13,8 +13,10 @@ build\TypeTide.exe --selftest
 ## Automated gates
 
 - `--selftest` passes: JSON/fuzzing, ten-language detection, settings round-trip
-  and sanitization, shortcut actions, shared prompt/detection contracts, and
-  diagnostics privacy schema.
+  and sanitization, shortcut actions, shared prompt/detection contracts,
+  diagnostics privacy schema, plus the `windows/tests` suites: explain
+  contracts (prompt markers + model profile resolution), explain settings
+  round-trip, and popup placement clamping.
 - Start `scripts\mock-openai.ps1`, then run `scripts\test-e2e.ps1` and
   `scripts\test-e2e-wpf.ps1`. Both clipboard fallback and UI Automation paths
   must capture, stream, replace, and restore the original clipboard.
