@@ -57,8 +57,9 @@ struct ExplainSettings: Equatable {
 }
 
 enum ModelProfileResolver {
-    static let builtInCannotExplain =
-        "The built-in model can only translate. Choose Ollama or an OpenAI-compatible API in Explain settings."
+    static var builtInCannotExplain: String {
+        L10n.backgroundText("The built-in model can only translate. Choose Ollama or an OpenAI-compatible API in Explain settings.", "内置模型仅支持翻译。请在解释设置中选择 Ollama 或兼容 OpenAI 的 API。")
+    }
 
     /// 按当前设置解析解释配置档（只读需要的 Keychain 条目）
     static func currentExplain() throws -> ModelProfile {

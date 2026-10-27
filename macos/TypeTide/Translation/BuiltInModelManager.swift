@@ -22,7 +22,7 @@ final class BuiltInModelManager: ObservableObject {
         }
         if saved > 0 {
             progress = Double(saved) / Double(BuiltInModel.totalBytes)
-            status = "Saved download found. Resume to finish installation."
+            status = L10n.text("Saved download found. Resume to finish installation.", "发现已保存的下载，继续下载即可完成安装。")
         }
     }
 
@@ -34,7 +34,7 @@ final class BuiltInModelManager: ObservableObject {
         error = nil
         sample = nil
         transferDetail = ""
-        status = "Preparing download…"
+        status = L10n.text("Preparing download…", "正在准备下载…")
         downloadTask = Task {
             do {
                 try await Self.install { fraction, message in
@@ -44,9 +44,10 @@ final class BuiltInModelManager: ObservableObject {
                         if let (time, previous) = self.sample, now.timeIntervalSince(time) >= 1 {
                             let rate = max(0, fraction - previous) * Double(BuiltInModel.totalBytes) / now.timeIntervalSince(time)
                             self.transferDetail = ByteCountFormatter.string(fromByteCount: Int64(fraction * Double(BuiltInModel.totalBytes)), countStyle: .decimal) + " / 2.22 GB · " + ByteCountFormatter.string(fromByteCount: Int64(rate), countStyle: .decimal) + "/s"
-                            if rate > 0, fraction < 1, message.hasPrefix("Downloading") {
+                            if rate > 0, fraction < 1,
+                               message.hasPrefix("Downloading") || message.hasPrefix("正在下载") {
                                 let seconds = Int((1 - fraction) * Double(BuiltInModel.totalBytes) / rate)
-                                self.transferDetail += seconds < 60 ? " · < 1 min remaining" : " · ~\(max(1, seconds / 60)) min remaining"
+                                self.transferDetail += seconds < 60 ? L10n.text(" · < 1 min remaining", " · 剩余不足 1 分钟") : L10n.text(" · ~\(max(1, seconds / 60)) min remaining", " · 约剩余 \(max(1, seconds / 60)) 分钟")
                             }
                             self.sample = (now, fraction)
                         } else if self.sample == nil { self.sample = (now, fraction) }
@@ -55,13 +56,13 @@ final class BuiltInModelManager: ObservableObject {
                     }
                 }
                 installed = BuiltInModel.isInstalled()
-                status = "Ready for offline translation"
+                status = L10n.text("Ready for offline translation", "已就绪，可离线翻译")
             } catch {
                 if Task.isCancelled {
-                    status = "Download paused. Saved segments will resume, even after restarting TypeTide."
+                    status = L10n.text("Download paused. Saved segments will resume, even after restarting TypeTide.", "下载已暂停。已保存的分段可在重启 TypeTide 后继续下载。")
                 } else {
                     self.error = error.localizedDescription
-                    status = "Download failed"
+                    status = L10n.text("Download failed", "下载失败")
                 }
             }
             isDownloading = false
@@ -91,9 +92,10 @@ final class BuiltInModelManager: ObservableObject {
         let required = BuiltInModel.totalBytes - retained.reduce(0, +) + (BuiltInModel.files.map(\.size).max() ?? 0)
         if let available = try? staging.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
            available < required {
-            throw TranslationError.notConfigured("Not enough disk space. Free about " + ByteCountFormatter.string(fromByteCount: required, countStyle: .decimal) + " to download and verify the model. Saved progress is kept.")
+            let space = ByteCountFormatter.string(fromByteCount: required, countStyle: .decimal)
+            throw TranslationError.notConfigured(L10n.backgroundText("Not enough disk space. Free about \(space) to download and verify the model. Saved progress is kept.", "磁盘空间不足。请释放约 \(space) 空间以下载并校验模型。已保留下载进度。"))
         }
-        progress(Double(retained.reduce(0, +)) / Double(BuiltInModel.totalBytes), "Checking saved download…")
+        progress(Double(retained.reduce(0, +)) / Double(BuiltInModel.totalBytes), L10n.backgroundText("Checking saved download…", "正在检查已保存的下载…"))
         for (index, file) in BuiltInModel.files.enumerated() {
             try Task.checkCancellation()
             let target = staging.appendingPathComponent(file.name)
@@ -106,7 +108,7 @@ final class BuiltInModelManager: ObservableObject {
                 }
             }
             retained[index] = file.size
-            progress(Double(retained.reduce(0, +)) / Double(BuiltInModel.totalBytes), "Verified \(file.name)")
+            progress(Double(retained.reduce(0, +)) / Double(BuiltInModel.totalBytes), L10n.backgroundText("Verified \(file.name)", "已校验 \(file.name)"))
         }
         try Task.checkCancellation()
         try Data(BuiltInModel.revision.utf8).write(to: staging.appendingPathComponent("complete"), options: .atomic)

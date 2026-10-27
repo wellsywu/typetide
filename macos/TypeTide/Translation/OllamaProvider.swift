@@ -28,11 +28,11 @@ struct OllamaProvider: TranslationProvider {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    continuation.finish(throwing: TranslationError.notConfigured("Missing Ollama model"))
+                    continuation.finish(throwing: TranslationError.notConfigured(L10n.backgroundText("Missing Ollama model", "尚未填写 Ollama 模型")))
                     return
                 }
                 guard let url = URL(string: "\(host):\(port)/api/generate") else {
-                    continuation.finish(throwing: TranslationError.notConfigured("Invalid Ollama host"))
+                    continuation.finish(throwing: TranslationError.notConfigured(L10n.backgroundText("Invalid Ollama host", "Ollama 主机地址无效")))
                     return
                 }
                 let prompt = TranslationPrompt.plain(for: request)
@@ -52,7 +52,7 @@ struct OllamaProvider: TranslationProvider {
                     let message: String
                     if let httpError = error as? OllamaHTTPError {
                         message = providerMessage(from: httpError.body)
-                            ?? "Ollama returned HTTP \(httpError.statusCode)"
+                            ?? L10n.backgroundText("Ollama returned HTTP \(httpError.statusCode)", "Ollama 返回 HTTP \(httpError.statusCode)")
                     } else {
                         message = error.localizedDescription
                     }
@@ -101,7 +101,7 @@ private func performOllamaRequest(
 
     let (bytes, response) = try await URLSession.shared.bytes(for: request)
     guard let http = response as? HTTPURLResponse else {
-        throw TranslationError.network("Invalid response from Ollama")
+        throw TranslationError.network(L10n.backgroundText("Invalid response from Ollama", "Ollama 返回了无效响应"))
     }
     guard (200...299).contains(http.statusCode) else {
         var responseBody = ""

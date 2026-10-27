@@ -147,6 +147,9 @@ final class SharedContractTests: XCTestCase {
     }
 
     func testSharedExplainContracts() throws {
+        let previous = UserDefaults.standard.object(forKey: "uiLanguage")
+        UserDefaults.standard.set("en", forKey: "uiLanguage")
+        defer { UserDefaults.standard.set(previous, forKey: "uiLanguage") }
         let testFile = URL(fileURLWithPath: #filePath)
         let root = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent("contracts/translation-contracts.json"))

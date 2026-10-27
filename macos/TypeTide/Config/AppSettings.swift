@@ -56,9 +56,9 @@ enum TranslationBackend: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .builtIn: return "Built-in (Offline)"
+        case .builtIn: return L10n.text("Built-in (Offline)", "内置（离线）")
         case .ollama: return "Ollama"
-        case .openai: return "OpenAI-compatible"
+        case .openai: return L10n.text("OpenAI-compatible", "兼容 OpenAI")
         }
     }
 }
@@ -72,9 +72,9 @@ enum SelectionTrigger: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .none: return "Off (shortcut only)"
-        case .icon: return "Show floating icon"
-        case .auto: return "Auto-translate"
+        case .none: return L10n.text("Off (shortcut only)", "关闭（仅快捷键）")
+        case .icon: return L10n.text("Show floating icon", "显示悬浮图标")
+        case .auto: return L10n.text("Auto-translate", "自动翻译")
         }
     }
 }
@@ -90,12 +90,12 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .smartPopup: return "Smart translate · popup"
-        case .nativePopup: return "Translate to native language · popup"
-        case .foreignPopup: return "Translate to foreign language · popup"
-        case .smartReplace: return "Smart translate · replace"
-        case .nativeReplace: return "Translate to native language · replace"
-        case .foreignReplace: return "Translate to foreign language · replace"
+        case .smartPopup: return L10n.text("Smart translate · popup", "智能翻译 · 弹窗")
+        case .nativePopup: return L10n.text("Translate to native language · popup", "翻译为母语 · 弹窗")
+        case .foreignPopup: return L10n.text("Translate to foreign language · popup", "翻译为外语 · 弹窗")
+        case .smartReplace: return L10n.text("Smart translate · replace", "智能翻译 · 替换")
+        case .nativeReplace: return L10n.text("Translate to native language · replace", "翻译为母语 · 替换")
+        case .foreignReplace: return L10n.text("Translate to foreign language · replace", "翻译为外语 · 替换")
         }
     }
     var usesPopup: Bool {
@@ -116,10 +116,10 @@ enum RewriteStyle: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .faithful: return "Faithful (plain translation)"
-        case .formal: return "Formal"
-        case .casual: return "Casual / spoken"
-        case .polished: return "Polished"
+        case .faithful: return L10n.text("Faithful (plain translation)", "忠实（直接翻译）")
+        case .formal: return L10n.text("Formal", "正式")
+        case .casual: return L10n.text("Casual / spoken", "轻松 / 口语")
+        case .polished: return L10n.text("Polished", "润色")
         }
     }
     /// 注入到 prompt 的风格指令；faithful 返回 nil
@@ -142,9 +142,9 @@ enum ExplainBackend: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .follow: return "Same as translation"
+        case .follow: return L10n.text("Same as translation", "跟随翻译设置")
         case .ollama: return "Ollama"
-        case .openai: return "OpenAI-compatible"
+        case .openai: return L10n.text("OpenAI-compatible", "兼容 OpenAI")
         }
     }
 }
@@ -155,7 +155,45 @@ enum ExplainDetail: String, CaseIterable, Identifiable {
     case detailed
 
     var id: String { rawValue }
-    var displayName: String { self == .concise ? "Concise" : "Detailed" }
+    var displayName: String { self == .concise ? L10n.text("Concise", "简洁") : L10n.text("Detailed", "详细") }
+}
+
+/// 弹窗关闭方式：点外部关闭 / 仅手动（✕ 或 Esc，常驻）
+enum PopupDismiss: String, CaseIterable, Identifiable {
+    case clickOutside
+    case manual
+
+    var id: String { rawValue }
+    var displayName: String {
+        self == .clickOutside ? L10n.text("Click outside or press Esc", "点击外部或按 Esc")
+                              : L10n.text("Only ✕ or Esc (keep open)", "仅 ✕ 或 Esc（常驻）")
+    }
+}
+
+/// 弹窗尺寸取值范围（点；与 Windows 的逻辑像素一致）
+enum PopupSizeLimits {
+    static let minWidth: CGFloat = 360
+    static let minHeight: CGFloat = 200
+    static let limitMax: CGFloat = 1200
+    static let defaultMaxWidth: CGFloat = 520
+    static let defaultMaxHeight: CGFloat = 440
+
+    /// 设置里的最大宽/高：越界回落默认值
+    static func sanitizeMaxWidth(_ v: Double) -> CGFloat {
+        (Double(minWidth)...Double(limitMax)).contains(v) ? CGFloat(v) : defaultMaxWidth
+    }
+    static func sanitizeMaxHeight(_ v: Double) -> CGFloat {
+        (Double(minHeight)...Double(limitMax)).contains(v) ? CGFloat(v) : defaultMaxHeight
+    }
+
+    /// 把尺寸夹进 [最小, 设置上限]，再夹进可见区域（四周留 margin）；下限优先
+    static func clamp(_ size: CGSize, maxWidth: CGFloat, maxHeight: CGFloat,
+                      visible: CGRect, margin: CGFloat) -> CGSize {
+        let hiW = max(minWidth, min(maxWidth, visible.width - margin * 2))
+        let hiH = max(minHeight, min(maxHeight, visible.height - margin * 2))
+        return CGSize(width: min(max(size.width, minWidth), hiW),
+                      height: min(max(size.height, minHeight), hiH))
+    }
 }
 
 /// 全局设置。非 View 代码用静态访问；View 用 @AppStorage 直接绑定同名 key。
@@ -166,6 +204,7 @@ enum AppSettings {
     static let defaultExplainShortcut = KeyboardShortcutPreference(keyCode: 14, modifiers: [.option])  // ⌥E
 
     enum Keys {
+        static let uiLanguage = InterfaceLanguage.preferenceKey
         static let enabled = "isTypeTideEnabled"
         static let backend = "translationBackend"
 
@@ -209,9 +248,20 @@ enum AppSettings {
         static let explainOpenAIModel = "explainOpenAIModel"
         static let explainDetail = "explainDetail"
         static let explainShortcut = "explainShortcut"
+        // 弹窗
+        static let popupDismiss = "popupDismiss"
+        static let popupMaxWidth = "popupMaxWidth"
+        static let popupMaxHeight = "popupMaxHeight"
+        static let popupWidth = "popupWidth"
+        static let popupHeight = "popupHeight"
     }
 
     private static let d = UserDefaults.standard
+
+    static var uiLanguage: InterfaceLanguage {
+        get { L10n.shared.preference }
+        set { L10n.shared.setPreference(newValue) }
+    }
 
     static var isEnabled: Bool {
         get { d.object(forKey: Keys.enabled) as? Bool ?? true }
@@ -355,6 +405,39 @@ enum AppSettings {
     static var explainShortcut: KeyboardShortcutPreference? {
         get { shortcut(forKey: Keys.explainShortcut, defaultValue: defaultExplainShortcut) }  // ⌥E
         set { saveShortcut(newValue, forKey: Keys.explainShortcut) }
+    }
+
+    // MARK: 弹窗
+    static var popupDismiss: PopupDismiss {
+        get { PopupDismiss(rawValue: d.string(forKey: Keys.popupDismiss) ?? "") ?? .clickOutside }
+        set { d.set(newValue.rawValue, forKey: Keys.popupDismiss) }
+    }
+    /// 自动与手动尺寸的上限（点）；未设置时为默认值
+    static var popupMaxWidth: CGFloat {
+        get { PopupSizeLimits.sanitizeMaxWidth(d.double(forKey: Keys.popupMaxWidth)) }
+        set { d.set(Double(newValue), forKey: Keys.popupMaxWidth) }
+    }
+    static var popupMaxHeight: CGFloat {
+        get { PopupSizeLimits.sanitizeMaxHeight(d.double(forKey: Keys.popupMaxHeight)) }
+        set { d.set(Double(newValue), forKey: Keys.popupMaxHeight) }
+    }
+    /// 用户拖边缘调出的尺寸；nil = 按内容自动
+    static var popupManualSize: CGSize? {
+        get {
+            let w = d.double(forKey: Keys.popupWidth), h = d.double(forKey: Keys.popupHeight)
+            guard w > 0, h > 0 else { return nil }
+            return CGSize(width: min(max(w, Double(PopupSizeLimits.minWidth)), Double(PopupSizeLimits.limitMax)),
+                          height: min(max(h, Double(PopupSizeLimits.minHeight)), Double(PopupSizeLimits.limitMax)))
+        }
+        set {
+            if let newValue {
+                d.set(Double(newValue.width), forKey: Keys.popupWidth)
+                d.set(Double(newValue.height), forKey: Keys.popupHeight)
+            } else {
+                d.removeObject(forKey: Keys.popupWidth)
+                d.removeObject(forKey: Keys.popupHeight)
+            }
+        }
     }
 
     /// 跳过列表兼容现有逗号分隔存储；匹配应用名、bundle id 或 .app 名称。

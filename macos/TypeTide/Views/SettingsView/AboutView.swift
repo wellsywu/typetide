@@ -16,9 +16,9 @@ struct AboutView: View {
 
     // 动态获取应用版本信息
     private var appVersion: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "Unknown"
-        return "Version \(version) (\(build))"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? L10n.text("Unknown", "未知")
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? L10n.text("Unknown", "未知")
+        return L10n.text("Version \(version) (\(build))", "版本 \(version)（\(build)）")
     }
 
     var body: some View {
@@ -45,7 +45,7 @@ struct AboutView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.up.circle.fill")
                             .foregroundStyle(TypeTideTheme.success)
-                        Text("New version \(release.tagName) available")
+                        Text(L10n.text("New version \(release.tagName) available", "发现新版本 \(release.tagName)"))
                             .font(.callout)
                             .foregroundStyle(TypeTideTheme.success)
                     }
@@ -55,11 +55,11 @@ struct AboutView: View {
 
             // Description
             VStack(spacing: 12) {
-                Text("Intelligent Translation Assistant")
+                Text(L10n.text("Intelligent Translation Assistant", "智能翻译助手"))
                     .font(.headline)
                     .foregroundStyle(.primary)
 
-                Text("Select text to translate, or rewrite your own writing in place — in any app, powered by AI models")
+                Text(L10n.text("Select text to translate, or rewrite your own writing in place — in any app, powered by AI models", "在任何应用中，使用 AI 模型翻译选中文字，或原位改写自己的文字"))
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -82,7 +82,7 @@ struct AboutView: View {
                         } else {
                             Image(systemName: "arrow.triangle.2.circlepath")
                         }
-                        Text(updateChecker.isChecking ? "Checking..." : "Check for Updates")
+                        Text(updateChecker.isChecking ? L10n.text("Checking...", "正在检查…") : L10n.text("Check for Updates", "检查更新"))
                     }
                     .frame(width: 180)
                 }
@@ -96,7 +96,7 @@ struct AboutView: View {
                     }) {
                         HStack {
                             Image(systemName: "arrow.down.circle.fill")
-                            Text("Download New Version")
+                            Text(L10n.text("Download New Version", "下载新版本"))
                         }
                         .frame(width: 180)
                     }
@@ -115,23 +115,23 @@ struct AboutView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .tint(TypeTideTheme.accent)
-        .navigationTitle("About")
-        .alert("Update Check", isPresented: $showUpdateAlert, presenting: updateChecker) { checker in
+        .navigationTitle(L10n.text("About", "关于"))
+        .alert(L10n.text("Update Check", "检查更新"), isPresented: $showUpdateAlert, presenting: updateChecker) { checker in
             if checker.hasNewVersion {
-                Button("Download") {
+                Button(L10n.text("Download", "下载")) {
                     checker.openReleasesPage()
                 }
-                Button("Later", role: .cancel) {}
+                Button(L10n.text("Later", "稍后"), role: .cancel) {}
             } else {
-                Button("OK", role: .cancel) {}
+                Button(L10n.text("OK", "好"), role: .cancel) {}
             }
         } message: { checker in
             if checker.hasNewVersion, let release = checker.latestRelease {
-                Text("New version \(release.tagName) is available!\n\nClick Download to open GitHub Releases page.")
+                Text(L10n.text("New version \(release.tagName) is available!\n\nClick Download to open GitHub Releases page.", "发现新版本 \(release.tagName)！\n\n点击“下载”打开 GitHub 发布页面。"))
             } else if let error = checker.errorMessage {
-                Text("Failed to check for updates:\n\(error)")
+                Text(L10n.text("Failed to check for updates:\n\(error)", "检查更新失败：\n\(error)"))
             } else {
-                Text("You're using the latest version!")
+                Text(L10n.text("You're using the latest version!", "当前已是最新版本！"))
             }
         }
     }

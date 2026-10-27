@@ -11,13 +11,13 @@ struct MenuBarView: View {
             Button {
                 updateChecker.openReleasesPage()
             } label: {
-                Label("New update available", systemImage: "arrow.down.circle.fill")
+                Label(L10n.text("New update available", "有可用更新"), systemImage: "arrow.down.circle.fill")
             }
             Divider()
         }
 
         Toggle(isOn: $isEnabled) {
-            Text(isEnabled ? "TypeTide is On" : "TypeTide is Off")
+            Text(isEnabled ? L10n.text("TypeTide is On", "TypeTide 已启用") : L10n.text("TypeTide is Off", "TypeTide 已停用"))
         }
         .onChange(of: isEnabled) { _, _ in
             TriggerController.shared.applyEnabledState()
@@ -25,10 +25,10 @@ struct MenuBarView: View {
 
         Divider()
 
-        Text("\(AppSettings.readShortcutAction.displayName):  \(AppSettings.readShortcut?.displayString ?? "Not set")")
-        Text("\(AppSettings.rewriteShortcutAction.displayName):  \(AppSettings.rewriteShortcut?.displayString ?? "Not set")")
-        Text("Read selection aloud:  \(AppSettings.speakShortcut?.displayString ?? "Not set")")
-        Text("Explain selection:  \(AppSettings.explainShortcut?.displayString ?? "Not set")")
+        Text("\(AppSettings.readShortcutAction.displayName):  \(AppSettings.readShortcut?.displayString ?? L10n.text("Not set", "未设置"))")
+        Text("\(AppSettings.rewriteShortcutAction.displayName):  \(AppSettings.rewriteShortcut?.displayString ?? L10n.text("Not set", "未设置"))")
+        Text(L10n.text("Read selection aloud:  \(AppSettings.speakShortcut?.displayString ?? "Not set")", "朗读选中文字：\(AppSettings.speakShortcut?.displayString ?? "未设置")"))
+        Text(L10n.text("Explain selection:  \(AppSettings.explainShortcut?.displayString ?? "Not set")", "解释选中文字：\(AppSettings.explainShortcut?.displayString ?? "未设置")"))
 
         Divider()
 
@@ -37,14 +37,14 @@ struct MenuBarView: View {
         Button {
             SettingsOpener.open()
         } label: {
-            Label("Settings…", systemImage: "gearshape")
+            Label(L10n.text("Settings…", "设置…"), systemImage: "gearshape")
         }
         .keyboardShortcut(",", modifiers: .command)
 
         Button(role: .destructive) {
             NSApp.terminate(nil)
         } label: {
-            Label("Quit TypeTide", systemImage: "power")
+            Label(L10n.text("Quit TypeTide", "退出 TypeTide"), systemImage: "power")
         }
         .keyboardShortcut("q", modifiers: .command)
     }

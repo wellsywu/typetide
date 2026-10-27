@@ -27,57 +27,57 @@ struct ShortcutsSettingsView: View {
         Form {
             Section {
                 ShortcutRecorderRow(icon: "text.magnifyingglass", color: .blue,
-                                    title: "Translate selection", shortcut: $readShortcut,
+                                    title: L10n.text("Translate selection", "翻译选中文字"), shortcut: $readShortcut,
                                     status: readStatus) { new in
                     apply(new, to: .read)
                 }
-                Picker("Translate shortcut action", selection: $readAction) {
+                Picker(L10n.text("Translate shortcut action", "翻译快捷键操作"), selection: $readAction) {
                     ForEach(ShortcutAction.allCases) { action in
                         Text(action.displayName).tag(action)
                     }
                 }
                 .onChange(of: readAction) { _, value in AppSettings.readShortcutAction = value }
                 ShortcutRecorderRow(icon: "arrow.left.arrow.right", color: .green,
-                                    title: "Rewrite & replace", shortcut: $rewriteShortcut,
+                                    title: L10n.text("Rewrite & replace", "改写并替换"), shortcut: $rewriteShortcut,
                                     status: rewriteStatus) { new in
                     apply(new, to: .rewrite)
                 }
-                Picker("Rewrite shortcut action", selection: $rewriteAction) {
+                Picker(L10n.text("Rewrite shortcut action", "改写快捷键操作"), selection: $rewriteAction) {
                     ForEach(ShortcutAction.allCases) { action in
                         Text(action.displayName).tag(action)
                     }
                 }
                 .onChange(of: rewriteAction) { _, value in AppSettings.rewriteShortcutAction = value }
                 ShortcutRecorderRow(icon: "speaker.wave.2.fill", color: .orange,
-                                    title: "Read selection aloud", shortcut: $speakShortcut,
+                                    title: L10n.text("Read selection aloud", "朗读选中文字"), shortcut: $speakShortcut,
                                     status: speakStatus) { new in
                     apply(new, to: .speak)
                 }
-                SettingsNote(text: "Reads the selected text with a system voice. Press the shortcut again to stop.")
+                SettingsNote(text: L10n.text("Reads the selected text with a system voice. Press the shortcut again to stop.", "使用系统语音朗读所选文字，再按一次快捷键停止。"))
                 ShortcutRecorderRow(icon: "book.fill", color: .orange,
-                                    title: "Explain selection", shortcut: $explainShortcut,
+                                    title: L10n.text("Explain selection", "解释选中文字"), shortcut: $explainShortcut,
                                     status: explainStatus) { new in
                     apply(new, to: .explain)
                 }
-                SettingsNote(text: "Explains the selected term in your native language with the model chosen in Explain settings.")
+                SettingsNote(text: L10n.text("Explains the selected term in your native language with the model chosen in Explain settings.", "使用“解释”中选择的模型，以母语解释所选词语。"))
                 if let validationMessage {
                     SettingsNote(text: validationMessage, symbol: "exclamationmark.triangle.fill", tint: .orange)
                 }
                 HStack {
-                    Button("Restore Defaults") { restoreDefaults() }
+                    Button(L10n.text("Restore Defaults", "恢复默认设置")) { restoreDefaults() }
                     Spacer()
                     Button {
                         verifyRegistration()
                     } label: {
-                        Label("Verify Shortcuts", systemImage: "checkmark.circle")
+                        Label(L10n.text("Verify Shortcuts", "验证快捷键"), systemImage: "checkmark.circle")
                     }
                 }
             } header: {
                 SettingsSectionHeader(symbol: "keyboard.fill", color: .pink,
-                                      title: "Shortcuts", subtitle: "Global · work in any app")
+                                      title: L10n.text("Shortcuts", "快捷键"), subtitle: L10n.text("Global · work in any app", "全局快捷键 · 适用于任何应用"))
             }
         }
-        .settingsPage("Shortcuts")
+        .settingsPage(L10n.text("Shortcuts", "快捷键"))
         .onAppear { verifyRegistration() }
     }
 
@@ -90,7 +90,7 @@ struct ShortcutsSettingsView: View {
         case .explain: others = [readShortcut, rewriteShortcut, speakShortcut]
         }
         guard shortcut == nil || !others.contains(shortcut) else {
-            validationMessage = "Translate, rewrite, explain and read aloud must use different shortcuts. The previous shortcut was kept."
+            validationMessage = L10n.text("Translate, rewrite, explain and read aloud must use different shortcuts. The previous shortcut was kept.", "翻译、改写、解释和朗读必须使用不同的快捷键，已保留原快捷键。")
             switch slot {
             case .read: readShortcut = AppSettings.readShortcut
             case .rewrite: rewriteShortcut = AppSettings.rewriteShortcut
@@ -124,9 +124,9 @@ struct ShortcutsSettingsView: View {
         speakStatus = TriggerController.shared.speakShortcutStatus
         explainStatus = TriggerController.shared.explainShortcutStatus
         if readShortcut == nil && rewriteShortcut == nil && speakShortcut == nil && explainShortcut == nil {
-            validationMessage = "Set at least one shortcut so TypeTide can be triggered from the keyboard."
+            validationMessage = L10n.text("Set at least one shortcut so TypeTide can be triggered from the keyboard.", "请至少设置一个快捷键，以便通过键盘触发 TypeTide。")
         } else if !TriggerController.shared.shortcutsReady {
-            validationMessage = "One or more shortcuts could not be registered. Choose a different combination."
+            validationMessage = L10n.text("One or more shortcuts could not be registered. Choose a different combination.", "一个或多个快捷键注册失败，请选择其他组合。")
         } else if validationMessage?.contains("could not be registered") == true
                     || validationMessage?.contains("at least one shortcut") == true {
             validationMessage = nil
@@ -150,7 +150,7 @@ struct ShortcutsSettingsView: View {
         let commandOnly = shortcut.modifiers == [.command]
         let key = KeyCodeMapper.string(for: shortcut.keyCode)
         if commandOnly, ["C", "V", "X", "A", "Z", "Q", "W"].contains(key ?? "") {
-            return "This combination is commonly used by macOS and may interfere with normal editing."
+            return L10n.text("This combination is commonly used by macOS and may interfere with normal editing.", "此组合是 macOS 常用快捷键，可能影响正常编辑。")
         }
         return nil
     }
@@ -176,9 +176,9 @@ private struct ShortcutRecorderRow: View {
             } label: {
                 Group {
                     if isRecording {
-                        Text("Press keys…").foregroundStyle(.secondary)
+                        Text(L10n.text("Press keys…", "请按快捷键…")).foregroundStyle(.secondary)
                     } else {
-                        Text(shortcut?.displayString ?? "Not set")
+                        Text(shortcut?.displayString ?? L10n.text("Not set", "未设置"))
                             .font(.system(.body, design: .monospaced))
                             .foregroundStyle(shortcut == nil ? Color.gray : Color.primary)
                     }
@@ -186,7 +186,7 @@ private struct ShortcutRecorderRow: View {
                 .frame(minWidth: 90)
             }
             .buttonStyle(.bordered)
-            .accessibilityLabel(shortcut == nil ? "Set \(title) shortcut" : "Change \(title) shortcut")
+            .accessibilityLabel(shortcut == nil ? L10n.text("Set \(title) shortcut", "设置\(title)快捷键") : L10n.text("Change \(title) shortcut", "更改\(title)快捷键"))
             if shortcut != nil {
                 Button {
                     clear()
@@ -195,8 +195,8 @@ private struct ShortcutRecorderRow: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help("Clear shortcut")
-                .accessibilityLabel("Clear \(title) shortcut")
+                .help(L10n.text("Clear shortcut", "清除快捷键"))
+                .accessibilityLabel(L10n.text("Clear \(title) shortcut", "清除\(title)快捷键"))
             }
             Image(systemName: statusIcon)
                 .foregroundStyle(statusColor)

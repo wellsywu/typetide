@@ -92,8 +92,28 @@ final class TranslationPopupModel: ObservableObject {
     }
 }
 
+/// 弹窗尺寸模式：自动（定宽，正文随内容长到上限）或固定（铺满面板，正文在框内滚动）
+struct PopupLayout: Equatable {
+    var width: CGFloat = TypeTideTheme.Control.popupWidth
+    var bodyMaxHeight: CGFloat = 260
+    var fillsWindow = false
+}
+
+/// 用同一个 frame 修饰两种模式：避免 if/else 切换时重建子视图（拖动中的缩放条会丢事件）
+private struct PopupFrame: ViewModifier {
+    let layout: PopupLayout
+
+    func body(content: Content) -> some View {
+        content.frame(minWidth: layout.fillsWindow ? nil : layout.width,
+                      maxWidth: layout.fillsWindow ? .infinity : layout.width,
+                      maxHeight: layout.fillsWindow ? .infinity : nil,
+                      alignment: .top)
+    }
+}
+
 struct TranslationPopupView: View {
     @ObservedObject var model: TranslationPopupModel
+    var layout = PopupLayout()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copied = false
 
@@ -103,13 +123,14 @@ struct TranslationPopupView: View {
             Divider()
             content
         }
-        .frame(width: TypeTideTheme.Control.popupWidth)
+        .modifier(PopupFrame(layout: layout))
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(.rect(cornerRadius: TypeTideTheme.Radius.popup))
         .overlay(
             RoundedRectangle(cornerRadius: TypeTideTheme.Radius.popup)
                 .stroke(Color.primary.opacity(0.12), lineWidth: 1)
         )
+        .overlay(PopupResizeOverlay())
         .shadow(color: .black.opacity(0.18), radius: 16, x: 0, y: 6)
     }
 
@@ -120,7 +141,7 @@ struct TranslationPopupView: View {
                 .scaledToFit()
                 .frame(width: 14, height: 14)
                 .foregroundStyle(TypeTideTheme.accent)
-            Text(model.mode == .explanation ? "TypeTide · Explain" : "TypeTide")
+            Text(model.mode == .explanation ? L10n.text("TypeTide · Explain", "TypeTide · 解释") : "TypeTide")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -135,8 +156,8 @@ struct TranslationPopupView: View {
                            height: TypeTideTheme.Control.minimumHitSize)
             }
             .buttonStyle(.plain)
-            .help("Close")
-            .accessibilityLabel("Close translation")
+            .help(L10n.text("Close", "关闭"))
+            .accessibilityLabel(L10n.text("Close translation", "关闭翻译弹窗"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -189,12 +210,12 @@ struct TranslationPopupView: View {
         Button {
             model.onShowTranslation?()
         } label: {
-            Label("Translation", systemImage: "character.bubble")
+            Label(L10n.text("Translation", "译文"), systemImage: "character.bubble")
                 .font(.system(size: 12))
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .accessibilityHint("Shows the translation again")
+        .accessibilityHint(L10n.text("Shows the translation again", "重新显示译文"))
     }
 
     @ViewBuilder
@@ -216,7 +237,7 @@ struct TranslationPopupView: View {
                                 Button {
                                     model.onRetry?()
                                 } label: {
-                                    Label("Retry", systemImage: "arrow.clockwise")
+                                    Label(L10n.text("Retry", "重试"), systemImage: "arrow.clockwise")
                                         .font(.system(size: 12))
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -230,7 +251,7 @@ struct TranslationPopupView: View {
                     TideTranslationText(model: model, reduceMotion: reduceMotion)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 260)
+                .frame(maxHeight: layout.fillsWindow ? .infinity : layout.bodyMaxHeight)
             }
 
             if let notice = model.notice, model.errorText == nil {
@@ -247,12 +268,12 @@ struct TranslationPopupView: View {
                         Button {
                             model.onExplain?()
                         } label: {
-                            Label("Explain", systemImage: "book")
+                            Label(L10n.text("Explain", "解释"), systemImage: "book")
                                 .font(.system(size: 12))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .accessibilityHint("Explains the original text with the explanation model")
+                        .accessibilityHint(L10n.text("Explains the original text with the explanation model", "使用解释模型说明原文含义"))
                     }
                     if showsBackToTranslation {
                         backToTranslationButton
@@ -261,13 +282,13 @@ struct TranslationPopupView: View {
                         Button {
                             model.onSpeak?()
                         } label: {
-                            Label(model.isSpeaking ? "Stop" : "Listen",
+                            Label(model.isSpeaking ? L10n.text("Stop", "停止") : L10n.text("Listen", "朗读"),
                                   systemImage: model.isSpeaking ? "stop.fill" : "speaker.wave.2")
                                 .font(.system(size: 12))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .accessibilityHint("Reads the translation aloud with a system voice")
+                        .accessibilityHint(L10n.text("Reads the translation aloud with a system voice", "使用系统语音朗读译文"))
                     }
                     Button {
                         model.onCopy?()
@@ -277,19 +298,19 @@ struct TranslationPopupView: View {
                             copied = false
                         }
                     } label: {
-                        Label(copied ? "Copied" : "Copy",
+                        Label(copied ? L10n.text("Copied", "已复制") : L10n.text("Copy", "复制"),
                               systemImage: copied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .accessibilityHint("Copies the complete translation to the clipboard")
+                    .accessibilityHint(L10n.text("Copies the complete translation to the clipboard", "将完整译文复制到剪贴板"))
 
                     if model.onReplace != nil {
                         Button {
                             model.onReplace?()
                         } label: {
-                            Label("Replace", systemImage: "arrow.left.arrow.right")
+                            Label(L10n.text("Replace", "替换"), systemImage: "arrow.left.arrow.right")
                                 .font(.system(size: 12))
                         }
                         .buttonStyle(.borderedProminent)
@@ -347,8 +368,8 @@ private struct TideTranslationText: View {
         .frame(minHeight: 24)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(model.translation.isEmpty
-            ? (model.mode == .explanation ? "Explaining" : "Translating")
-            : (model.mode == .explanation ? "Explanation" : "Translation"))
+            ? (model.mode == .explanation ? L10n.text("Explaining", "正在解释") : L10n.text("Translating", "正在翻译"))
+            : (model.mode == .explanation ? L10n.text("Explanation", "解释") : L10n.text("Translation", "译文")))
         .accessibilityValue(model.translation.isEmpty ? model.original : model.translation)
         .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeInOut(duration: 0.28),
                    value: model.translation.isEmpty)

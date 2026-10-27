@@ -62,7 +62,7 @@ nonisolated enum BuiltInModel {
         let hash = file.sha256 ? sha256.finalize().map { String(format: "%02x", $0) }.joined()
             : sha1.finalize().map { String(format: "%02x", $0) }.joined()
         guard count == file.size, hash == file.digest else {
-            throw TranslationError.notConfigured("Model file verification failed (\(file.name)). Please retry the download.")
+            throw TranslationError.notConfigured(L10n.backgroundText("Model file verification failed (\(file.name)). Please retry the download.", "模型文件校验失败（\(file.name)），请重新下载。"))
         }
     }
 }

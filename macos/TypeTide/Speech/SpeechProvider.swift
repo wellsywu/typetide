@@ -42,11 +42,11 @@ enum SpeechError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .empty:
-            return "There is no text to read aloud."
+            return L10n.backgroundText("There is no text to read aloud.", "没有可朗读的文本。")
         case .noVoice(let language):
-            return "No \(language.promptName) voice is installed. Add one in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices."
+            return L10n.backgroundText("No \(language.promptName) voice is installed. Add one in System Settings → Accessibility → Spoken Content → System Voice → Manage Voices.", "尚未安装 \(language.promptName) 的语音。请前往“系统设置 → 辅助功能 → 朗读内容 → 系统声音 → 管理声音”添加。")
         case .engine(let message):
-            return "Couldn’t read aloud: \(message)"
+            return L10n.backgroundText("Couldn’t read aloud: \(message)", "无法朗读：\(message)")
         }
     }
 

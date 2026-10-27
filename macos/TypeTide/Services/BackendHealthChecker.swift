@@ -38,7 +38,7 @@ enum BackendHealthChecker {
             let first = firstToken.map { start.duration(to: $0).milliseconds }
             let result = BackendHealthResult(
                 status: .success,
-                message: "Connected and translated successfully.",
+                message: L10n.text("Connected and translated successfully.", "连接成功，翻译测试通过。"),
                 firstTokenMilliseconds: first,
                 totalMilliseconds: total
             )
@@ -58,16 +58,16 @@ enum BackendHealthChecker {
 
     private static func userFacingMessage(for error: Error) -> String {
         if let error = error as? TranslationError {
-            return error.errorDescription ?? "The backend test failed."
+            return error.errorDescription ?? L10n.text("The backend test failed.", "后端测试失败。")
         }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .timedOut:
-                return "The backend timed out. Check the server and network connection."
+                return L10n.text("The backend timed out. Check the server and network connection.", "后端请求超时，请检查服务器和网络连接。")
             case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet:
                 return AppSettings.backend == .ollama
-                    ? "Can't reach Ollama. Start Ollama and verify 127.0.0.1:11434."
-                    : "Can't reach the cloud endpoint. Check the Base URL and network connection."
+                    ? L10n.text("Can't reach Ollama. Start Ollama and verify 127.0.0.1:11434.", "无法连接 Ollama，请启动 Ollama 并检查 127.0.0.1:11434。")
+                    : L10n.text("Can't reach the cloud endpoint. Check the Base URL and network connection.", "无法连接云端服务，请检查基础地址和网络连接。")
             default:
                 return urlError.localizedDescription
             }

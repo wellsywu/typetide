@@ -36,7 +36,7 @@ enum SettingsOpener {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "TypeTide Settings"
+            window.title = L10n.text("TypeTide Settings", "TypeTide 设置")
             window.contentViewController = host
             window.isReleasedWhenClosed = false
             window.setFrameAutosaveName("TypeTideSettingsWindow")
@@ -48,8 +48,13 @@ enum SettingsOpener {
             window.center()
             windowController = NSWindowController(window: window)
         }
+        refreshTitle()
         windowController?.showWindow(nil)
         windowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    static func refreshTitle() {
+        windowController?.window?.title = L10n.text("TypeTide Settings", "TypeTide 设置")
     }
 }
 
@@ -61,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 纯菜单栏：不在 Dock 显示
         NSApp.setActivationPolicy(.accessory)
         installCompactStatusItem()
+        NotificationCenter.default.addObserver(self, selector: #selector(interfaceLanguageDidChange),
+                                               name: .interfaceLanguageChanged, object: nil)
 
         // 系统服务
         _ = SystemServiceProvider.shared
@@ -103,6 +110,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .interfaceLanguageChanged, object: nil)
+    }
+
+    @objc private func interfaceLanguageDidChange(_ notification: Notification) {
+        SettingsOpener.refreshTitle()
+        rebuildStatusMenu()
+    }
+
     /// SwiftUI MenuBarExtra 在 macOS 26 会强制使用约 50×34 pt 的 Liquid Glass
     /// 容器。NSStatusItem.squareLength 保持与 Wi-Fi、电池等系统项一致的紧凑宽度。
     private func installCompactStatusItem() {
@@ -126,45 +142,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusMenu.removeAllItems()
 
         if UpdateChecker.shared.hasNewVersion {
-            let update = NSMenuItem(title: "New update available", action: #selector(openUpdate), keyEquivalent: "")
+            let update = NSMenuItem(title: L10n.text("New update available", "有新版本可用"), action: #selector(openUpdate), keyEquivalent: "")
             update.target = self
             update.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
             statusMenu.addItem(update)
             statusMenu.addItem(.separator())
         }
 
-        let enabled = NSMenuItem(title: AppSettings.isEnabled ? "TypeTide is On" : "TypeTide is Off",
+        let enabled = NSMenuItem(title: AppSettings.isEnabled ? L10n.text("TypeTide is On", "TypeTide 已启用") : L10n.text("TypeTide is Off", "TypeTide 已停用"),
                                  action: #selector(toggleEnabled), keyEquivalent: "")
         enabled.target = self
         enabled.state = AppSettings.isEnabled ? .on : .off
         statusMenu.addItem(enabled)
         statusMenu.addItem(.separator())
 
-        let read = NSMenuItem(title: "\(AppSettings.readShortcutAction.displayName):  \(AppSettings.readShortcut?.displayString ?? "Not set")",
+        let read = NSMenuItem(title: "\(AppSettings.readShortcutAction.displayName):  \(AppSettings.readShortcut?.displayString ?? L10n.text("Not set", "未设置"))",
                               action: nil, keyEquivalent: "")
         read.isEnabled = false
         statusMenu.addItem(read)
-        let rewrite = NSMenuItem(title: "\(AppSettings.rewriteShortcutAction.displayName):  \(AppSettings.rewriteShortcut?.displayString ?? "Not set")",
+        let rewrite = NSMenuItem(title: "\(AppSettings.rewriteShortcutAction.displayName):  \(AppSettings.rewriteShortcut?.displayString ?? L10n.text("Not set", "未设置"))",
                                  action: nil, keyEquivalent: "")
         rewrite.isEnabled = false
         statusMenu.addItem(rewrite)
-        let speak = NSMenuItem(title: "Read selection aloud:  \(AppSettings.speakShortcut?.displayString ?? "Not set")",
+        let speak = NSMenuItem(title: "\(L10n.text("Read selection aloud", "朗读选中文字")):  \(AppSettings.speakShortcut?.displayString ?? L10n.text("Not set", "未设置"))",
                                action: nil, keyEquivalent: "")
         speak.isEnabled = false
         statusMenu.addItem(speak)
-        let explain = NSMenuItem(title: "Explain selection:  \(AppSettings.explainShortcut?.displayString ?? "Not set")",
+        let explain = NSMenuItem(title: "\(L10n.text("Explain selection", "解释选中文字")):  \(AppSettings.explainShortcut?.displayString ?? L10n.text("Not set", "未设置"))",
                                  action: nil, keyEquivalent: "")
         explain.isEnabled = false
         statusMenu.addItem(explain)
         statusMenu.addItem(.separator())
 
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L10n.text("Settings…", "设置…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.keyEquivalentModifierMask = [.command]
         settings.target = self
         settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         statusMenu.addItem(settings)
 
-        let quit = NSMenuItem(title: "Quit TypeTide", action: #selector(quitApp), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L10n.text("Quit TypeTide", "退出 TypeTide"), action: #selector(quitApp), keyEquivalent: "q")
         quit.keyEquivalentModifierMask = [.command]
         quit.target = self
         quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)

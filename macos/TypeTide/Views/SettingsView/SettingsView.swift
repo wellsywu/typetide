@@ -18,7 +18,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 List(PreferencesSection.allCases, selection: $selection) { section in
                     Label {
-                        Text(section.rawValue)
+                        Text(section.displayName)
                     } icon: {
                         IconBadge(symbol: section.icon, color: section.tint, size: 20)
                     }

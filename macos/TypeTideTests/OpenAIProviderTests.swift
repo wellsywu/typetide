@@ -3,6 +3,9 @@ import XCTest
 
 final class OpenAIProviderTests: XCTestCase {
     func testMissingAPIKeyFailsBeforeNetworkRequest() async {
+        let previous = UserDefaults.standard.object(forKey: "uiLanguage")
+        UserDefaults.standard.set("en", forKey: "uiLanguage")
+        defer { UserDefaults.standard.set(previous, forKey: "uiLanguage") }
         let provider = OpenAIProvider(baseURL: "https://example.com/v1", apiKey: "", model: "test")
 
         do {
@@ -16,6 +19,9 @@ final class OpenAIProviderTests: XCTestCase {
     }
 
     func testInsecureRemoteHTTPIsRejected() async {
+        let previous = UserDefaults.standard.object(forKey: "uiLanguage")
+        UserDefaults.standard.set("en", forKey: "uiLanguage")
+        defer { UserDefaults.standard.set(previous, forKey: "uiLanguage") }
         let provider = OpenAIProvider(baseURL: "http://example.com/v1", apiKey: "secret", model: "test")
 
         do {

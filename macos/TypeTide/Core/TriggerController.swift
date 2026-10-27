@@ -153,11 +153,11 @@ final class TriggerController {
         guard !AppSettings.shouldSkipFrontmostApplication() else { return }
         Task { @MainActor in
             guard let cap = await SelectionCapture.readSelection() else {
-                presentCaptureFailure("Couldn’t read selected text. The app may not expose its selection and the clipboard fallback received no text.")
+                presentCaptureFailure(L10n.text("Couldn’t read selected text. The app may not expose its selection and the clipboard fallback received no text.", "无法读取选中文字。应用可能未提供选区信息，剪贴板备用方式也未获取到文本。"))
                 return
             }
             guard cap.text.count <= maximumInputCharacters else {
-                presentCaptureFailure("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).")
+                presentCaptureFailure(L10n.text("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).", "所选文字过长（\(cap.text.count) 个字符，最多 \(maximumInputCharacters) 个）。"))
                 return
             }
             presentRead(text: cap.text, element: cap.element, range: cap.range,
@@ -168,7 +168,7 @@ final class TriggerController {
     private func presentCaptureFailure(_ message: String) {
         let mouse = NSEvent.mouseLocation
         let anchor = NSRect(x: mouse.x, y: mouse.y, width: 1, height: 1)
-        let model = PopupController.shared.show(original: "No selection", target: nativeLanguage,
+        let model = PopupController.shared.show(original: L10n.text("No selection", "未选中文字"), target: nativeLanguage,
                                                 anchor: anchor, onReplace: nil)
         model.failTranslation(message)
     }
@@ -289,7 +289,7 @@ final class TriggerController {
     /// 共用的流式翻译（读 / 改写预览 / 弹窗重定向复用）。
     private func runTranslationStream(text: String, from: Language?, to: Language,
                                       style: RewriteStyle, into model: TranslationPopupModel) {
-        runPopupStream(into: model, emptyMessage: "No translation returned", autoSpeak: true,
+        runPopupStream(into: model, emptyMessage: L10n.text("No translation returned", "未返回译文"), autoSpeak: true,
                        retry: { [weak self, weak model] in
                            guard let self, let model else { return }
                            self.runTranslationStream(text: text, from: from, to: to, style: style, into: model)
@@ -300,7 +300,7 @@ final class TriggerController {
     /// 共用的流式名词解释（快捷键 / 弹窗 Explain / 改解释语言复用）。
     private func runExplanationStream(text: String, language: Language, into model: TranslationPopupModel) {
         let detail = AppSettings.explainDetail
-        runPopupStream(into: model, emptyMessage: "No explanation returned", autoSpeak: false,
+        runPopupStream(into: model, emptyMessage: L10n.text("No explanation returned", "未返回解释"), autoSpeak: false,
                        retry: { [weak self, weak model] in
                            guard let self, let model else { return }
                            self.runExplanationStream(text: text, language: language, into: model)
@@ -323,12 +323,12 @@ final class TriggerController {
         rewriteTask = Task { @MainActor [self] in
             guard let cap = await SelectionCapture.captureForRewrite() else {
                 guard isCurrentRewrite(requestID) else { return }
-                presentCaptureFailure("Couldn’t read text to rewrite. Select text, or place the cursor in an editable text field, then try again.")
+                presentCaptureFailure(L10n.text("Couldn’t read text to rewrite. Select text, or place the cursor in an editable text field, then try again.", "无法读取待改写的文本。请选中文字或将光标置于可编辑文本框中，然后重试。"))
                 return
             }
             guard isCurrentRewrite(requestID) else { return }
             guard cap.text.count <= maximumInputCharacters else {
-                presentCaptureFailure("The text is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).")
+                presentCaptureFailure(L10n.text("The text is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).", "文本过长（\(cap.text.count) 个字符，最多 \(maximumInputCharacters) 个）。"))
                 return
             }
             let style = AppSettings.rewriteStyle
@@ -394,11 +394,11 @@ final class TriggerController {
         guard !AppSettings.shouldSkipFrontmostApplication() else { return }
         Task { @MainActor in
             guard let cap = await SelectionCapture.readSelection() else {
-                presentCaptureFailure("Couldn’t read selected text. Select a word or phrase, then press the explain shortcut again.")
+                presentCaptureFailure(L10n.text("Couldn’t read selected text. Select a word or phrase, then press the explain shortcut again.", "无法读取选中文字。请先选中词语或短语，再按一次解释快捷键。"))
                 return
             }
             guard cap.text.count <= maximumInputCharacters else {
-                presentCaptureFailure("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).")
+                presentCaptureFailure(L10n.text("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).", "所选文字过长（\(cap.text.count) 个字符，最多 \(maximumInputCharacters) 个）。"))
                 return
             }
             presentExplain(text: cap.text, element: cap.element, range: cap.range)
@@ -437,11 +437,11 @@ final class TriggerController {
         guard !AppSettings.shouldSkipFrontmostApplication() else { return }
         Task { @MainActor in
             guard let cap = await SelectionCapture.readSelection() else {
-                presentCaptureFailure("Couldn’t read selected text. Select some text, then press the read-aloud shortcut again.")
+                presentCaptureFailure(L10n.text("Couldn’t read selected text. Select some text, then press the read-aloud shortcut again.", "无法读取选中文字。请先选中文字，再按一次朗读快捷键。"))
                 return
             }
             guard cap.text.count <= maximumInputCharacters else {
-                presentCaptureFailure("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).")
+                presentCaptureFailure(L10n.text("The selection is too long (\(cap.text.count) characters; maximum \(maximumInputCharacters)).", "所选文字过长（\(cap.text.count) 个字符，最多 \(maximumInputCharacters) 个）。"))
                 return
             }
             do {

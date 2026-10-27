@@ -29,20 +29,20 @@ struct OpenAIProvider: TranslationProvider {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 guard !apiKey.isEmpty else {
-                    continuation.finish(throwing: TranslationError.notConfigured("Missing OpenAI API key"))
+                    continuation.finish(throwing: TranslationError.notConfigured(L10n.backgroundText("Missing OpenAI API key", "尚未填写 OpenAI API 密钥")))
                     return
                 }
                 guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    continuation.finish(throwing: TranslationError.notConfigured("Missing OpenAI-compatible base URL"))
+                    continuation.finish(throwing: TranslationError.notConfigured(L10n.backgroundText("Missing OpenAI-compatible base URL", "尚未填写 OpenAI 兼容服务的基础地址")))
                     return
                 }
                 guard let url = URL(string: baseURL.trimmingTrailingSlash + "/chat/completions") else {
-                    continuation.finish(throwing: TranslationError.notConfigured("Invalid base URL"))
+                    continuation.finish(throwing: TranslationError.notConfigured(L10n.backgroundText("Invalid base URL", "基础地址无效")))
                     return
                 }
                 guard url.scheme?.lowercased() == "https" || isLoopback(url.host) else {
                     continuation.finish(throwing: TranslationError.notConfigured(
-                        "Refusing to send an API key over an insecure HTTP connection"))
+                        L10n.backgroundText("Refusing to send an API key over an insecure HTTP connection", "不能通过不安全的 HTTP 连接发送 API 密钥")))
                     return
                 }
 

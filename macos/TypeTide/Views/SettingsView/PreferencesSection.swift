@@ -18,6 +18,20 @@ enum PreferencesSection: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var displayName: String {
+        switch self {
+        case .general: return L10n.text("General", "常规")
+        case .behavior: return L10n.text("Behavior", "行为")
+        case .backend: return L10n.text("Backend", "后端")
+        case .explain: return L10n.text("Explain", "解释")
+        case .language: return L10n.text("Language", "翻译语言")
+        case .shortcuts: return L10n.text("Shortcuts", "快捷键")
+        case .skipApps: return L10n.text("Skip Apps", "排除应用")
+        case .diagnostics: return L10n.text("Diagnostics", "诊断")
+        case .about: return L10n.text("About", "关于")
+        }
+    }
+
     var icon: String {
         switch self {
         case .general: return "gearshape.fill"

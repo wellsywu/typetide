@@ -8,6 +8,21 @@
 
 import SwiftUI
 
+/// The UI preference is independent of the translation language pair.
+struct InterfaceLanguagePicker: View {
+    var body: some View {
+        Picker(L10n.text("Interface language", "界面语言"), selection: Binding(
+            get: { AppSettings.uiLanguage },
+            set: { AppSettings.uiLanguage = $0 }
+        )) {
+            ForEach(InterfaceLanguage.allCases) { language in
+                Text(language.displayName).tag(language)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
 /// Compact icon used consistently in the sidebar and setting rows.
 struct IconBadge: View {
     let symbol: String

@@ -27,6 +27,22 @@ enum Language: String, CaseIterable, Identifiable {
     /// 语言显示名称
     var displayName: String {
         switch self {
+        case .english: return L10n.text("English", "英语 (English)")
+        case .chinese: return L10n.text("中文 (Chinese)", "中文")
+        case .hindi: return L10n.text("हिन्दी (Hindi)", "印地语 (हिन्दी)")
+        case .spanish: return L10n.text("Español (Spanish)", "西班牙语 (Español)")
+        case .french: return L10n.text("Français (French)", "法语 (Français)")
+        case .arabic: return L10n.text("العربية (Arabic)", "阿拉伯语 (العربية)")
+        case .bengali: return L10n.text("বাংলা (Bengali)", "孟加拉语 (বাংলা)")
+        case .russian: return L10n.text("Русский (Russian)", "俄语 (Русский)")
+        case .portuguese: return L10n.text("Português (Portuguese)", "葡萄牙语 (Português)")
+        case .indonesian: return L10n.text("Bahasa Indonesia (Indonesian)", "印度尼西亚语 (Bahasa Indonesia)")
+        }
+    }
+
+    /// Keep the legacy prompt labels independent of the interface language.
+    private var promptDisplayName: String {
+        switch self {
         case .english: return "English"
         case .chinese: return "中文 (Chinese)"
         case .hindi: return "हिन्दी (Hindi)"
@@ -63,10 +79,10 @@ enum Language: String, CaseIterable, Identifiable {
     /// 翻译提示词模板
     func translationPrompt(for text: String, targetLanguage: Language) -> String {
         return """
-        Translate the following \(displayName) text to \(targetLanguage.displayName). Only provide the translation, no explanation or additional text.
+        Translate the following \(promptDisplayName) text to \(targetLanguage.promptDisplayName). Only provide the translation, no explanation or additional text.
 
-        \(displayName): \(text)
-        \(targetLanguage.displayName):
+        \(promptDisplayName): \(text)
+        \(targetLanguage.promptDisplayName):
         """
     }
 
@@ -107,7 +123,7 @@ enum TranslationDirection: String, CaseIterable, Identifiable {
     /// 依据当前配置的母语 / 外语生成可读标签
     func label(native: Language, foreign: Language) -> String {
         switch self {
-        case .auto: return "Auto · bidirectional"
+        case .auto: return L10n.text("Auto · bidirectional", "自动 · 双向翻译")
         case .nativeToForeign: return "\(native.shortName) → \(foreign.shortName)"
         case .foreignToNative: return "\(foreign.shortName) → \(native.shortName)"
         }

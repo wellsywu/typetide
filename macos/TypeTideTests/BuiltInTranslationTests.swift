@@ -66,6 +66,9 @@ final class BuiltInTranslationTests: XCTestCase {
 
     /// Explicit opt-in because this downloads 2.22 GB. Inference loads only the local directory.
     func testLiveModelDownloadAndOfflineTranslation() async throws {
+        let previous = UserDefaults.standard.object(forKey: "uiLanguage")
+        UserDefaults.standard.set("en", forKey: "uiLanguage")
+        defer { UserDefaults.standard.set(previous, forKey: "uiLanguage") }
         guard ProcessInfo.processInfo.environment["TYPETIDE_RUN_LOCAL_MODEL_TEST"] == "1" else {
             throw XCTSkip("Set TEST_RUNNER_TYPETIDE_RUN_LOCAL_MODEL_TEST=1 when invoking xcodebuild to run the 2.22 GB integration test.")
         }

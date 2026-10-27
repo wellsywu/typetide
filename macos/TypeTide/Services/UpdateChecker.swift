@@ -209,13 +209,13 @@ enum UpdateError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Invalid GitHub URL"
+            return L10n.backgroundText("Invalid GitHub URL", "GitHub 地址无效")
         case .invalidResponse:
-            return "Invalid response from GitHub"
+            return L10n.backgroundText("Invalid response from GitHub", "GitHub 返回了无效响应")
         case .httpError(let code):
-            return "HTTP error: \(code)"
+            return L10n.backgroundText("HTTP error: \(code)", "HTTP 错误：\(code)")
         case .onlyPrereleaseAvailable:
-            return "Only prerelease version available"
+            return L10n.backgroundText("Only prerelease version available", "目前仅有预发布版本")
         }
     }
 }

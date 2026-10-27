@@ -105,8 +105,8 @@ private struct SelectionIconView: View {
         .onHover { hovering = $0 }
         .scaleEffect(hovering && !reduceMotion ? 1.06 : 1)
         .animation(.easeOut(duration: reduceMotion ? 0 : 0.12), value: hovering)
-        .help("Translate selection")
-        .accessibilityLabel("Translate selected text")
-        .accessibilityHint("Opens the TypeTide translation popup")
+        .help(L10n.text("Translate selection", "翻译选中文字"))
+        .accessibilityLabel(L10n.text("Translate selected text", "翻译选中的文本"))
+        .accessibilityHint(L10n.text("Opens the TypeTide translation popup", "打开 TypeTide 翻译弹窗"))
     }
 }

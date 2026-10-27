@@ -16,7 +16,7 @@ enum TranslationError: LocalizedError {
         switch self {
         case .notConfigured(let m): return m
         case .network(let m): return m
-        case .empty: return "Empty translation"
+        case .empty: return L10n.backgroundText("Empty translation", "译文为空")
         }
     }
 

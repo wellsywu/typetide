@@ -41,7 +41,7 @@ struct KeyboardShortcutPreference: Codable, Equatable {
     }
 
     var displayString: String {
-        let keyName = KeyCodeMapper.string(for: keyCode) ?? "Unknown"
+        let keyName = KeyCodeMapper.string(for: keyCode) ?? L10n.text("Unknown", "未知")
         return modifiers.displayString + keyName
     }
 }
@@ -55,11 +55,11 @@ enum ShortcutRegistrationStatus: Equatable {
 
     var message: String {
         switch self {
-        case .inactive: return "TypeTide is off"
-        case .notConfigured: return "Not set"
-        case .registered: return "Registered"
-        case .duplicate: return "Must be different from the other shortcuts"
-        case .unavailable: return "Unavailable or already used by another app"
+        case .inactive: return L10n.text("TypeTide is off", "TypeTide 已关闭")
+        case .notConfigured: return L10n.text("Not set", "未设置")
+        case .registered: return L10n.text("Registered", "已注册")
+        case .duplicate: return L10n.text("Must be different from the other shortcuts", "必须与其他快捷键不同")
+        case .unavailable: return L10n.text("Unavailable or already used by another app", "不可用或已被其他应用占用")
         }
     }
 

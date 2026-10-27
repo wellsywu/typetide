@@ -37,9 +37,9 @@ nonisolated enum ResumableModelDownload {
         case response(Int), invalidPart, corrupt
         var errorDescription: String? {
             switch self {
-            case .response(let status): return "The download server returned an unexpected response (HTTP \(status)). Saved progress is kept. Please retry."
-            case .invalidPart: return "An incomplete model segment was received. Saved progress is kept. Please retry."
-            case .corrupt: return "Model verification failed. The damaged file was cleared; retry to download it again."
+            case .response(let status): return L10n.backgroundText("The download server returned an unexpected response (HTTP \(status)). Saved progress is kept. Please retry.", "下载服务器返回了意外响应（HTTP \(status)）。已保留下载进度，请重试。")
+            case .invalidPart: return L10n.backgroundText("An incomplete model segment was received. Saved progress is kept. Please retry.", "收到的模型分段不完整。已保留下载进度，请重试。")
+            case .corrupt: return L10n.backgroundText("Model verification failed. The damaged file was cleared; retry to download it again.", "模型校验失败。已清除损坏的文件，请重试下载。")
             }
         }
     }
@@ -67,7 +67,7 @@ nonisolated enum ResumableModelDownload {
                     let output = directory.appendingPathComponent("\(part.index)")
                     for attempt in 0..<3 {
                         try Task.checkCancellation()
-                        meter.update(part.index, bytes: 0, status: attempt == 0 ? "Connecting to download server…" : "Connection interrupted. Retrying…")
+                        meter.update(part.index, bytes: 0, status: attempt == 0 ? L10n.backgroundText("Connecting to download server…", "正在连接下载服务器…") : L10n.backgroundText("Connection interrupted. Retrying…", "连接中断，正在重试…"))
                         do {
                             var request = URLRequest(url: file.url)
                             request.setValue(part.range, forHTTPHeaderField: "Range")
@@ -108,7 +108,7 @@ nonisolated enum ResumableModelDownload {
             }
         }
         try Task.checkCancellation()
-        progress(file.size, "Verifying \(file.name)…")
+        progress(file.size, L10n.backgroundText("Verifying \(file.name)…", "正在校验 \(file.name)…"))
         let assembled = target.appendingPathExtension("assembling")
         // An interrupted assembly can always be rebuilt from complete parts.
         _ = fm.createFile(atPath: assembled.path, contents: nil)
@@ -161,7 +161,7 @@ nonisolated private final class RangeProgress: @unchecked Sendable {
         let sum = min(total, bytes.values.reduce(0, +))
         if status != nil || sum == total || Date().timeIntervalSince(lastEmission) >= 0.2 {
             lastEmission = Date()
-            progress(sum, status ?? "Downloading \(filename)…")
+            progress(sum, status ?? L10n.backgroundText("Downloading \(filename)…", "正在下载 \(filename)…"))
         }
     }
 }

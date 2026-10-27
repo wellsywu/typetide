@@ -24,19 +24,19 @@ struct DiagnosticsSettingsView: View {
         Form {
             Section {
                 LazyVGrid(columns: metricColumns, alignment: .leading, spacing: TypeTideTheme.Spacing.medium) {
-                    metricCard("Captures", value: "\(captureSuccesses)", symbol: "text.magnifyingglass")
-                    metricCard("Replacements", value: "\(replacementSuccesses)", symbol: "arrow.left.arrow.right")
-                    metricCard("Translations", value: "\(translations.count)", symbol: "character.book.closed")
-                    metricCard("Avg. first token", value: averageFirstToken.map { "\($0) ms" } ?? "—", symbol: "bolt.fill")
+                    metricCard(L10n.text("Captures", "选区捕获"), value: "\(captureSuccesses)", symbol: "text.magnifyingglass")
+                    metricCard(L10n.text("Replacements", "替换"), value: "\(replacementSuccesses)", symbol: "arrow.left.arrow.right")
+                    metricCard(L10n.text("Translations", "翻译"), value: "\(translations.count)", symbol: "character.book.closed")
+                    metricCard(L10n.text("Avg. first token", "平均首个词元"), value: averageFirstToken.map { "\($0) ms" } ?? "—", symbol: "bolt.fill")
                 }
             } header: {
                 SettingsSectionHeader(symbol: "waveform.path.ecg", color: .purple,
-                                      title: "Local Diagnostics", subtitle: "Up to 500 recent operational events")
+                                      title: L10n.text("Local Diagnostics", "本地诊断"), subtitle: L10n.text("Up to 500 recent operational events", "最多保存最近 500 条运行事件"))
             }
 
             Section {
                 SettingsNote(
-                    text: "Stored only on this Mac. TypeTide never records selected text, translations, clipboard contents, app names, endpoint URLs, or credentials.",
+                    text: L10n.text("Stored only on this Mac. TypeTide never records selected text, translations, clipboard contents, app names, endpoint URLs, or credentials.", "仅保存在本机。TypeTide 不记录所选文字、译文、剪贴板内容、应用名称、接口地址或凭据。"),
                     symbol: "lock.shield.fill",
                     tint: .green
                 )
@@ -44,10 +44,10 @@ struct DiagnosticsSettingsView: View {
                     Button {
                         Task { await prepareExport() }
                     } label: {
-                        Label("Export Report…", systemImage: "square.and.arrow.up")
+                        Label(L10n.text("Export Report…", "导出报告…"), systemImage: "square.and.arrow.up")
                     }
                     Spacer()
-                    Button("Clear Diagnostics", role: .destructive) {
+                    Button(L10n.text("Clear Diagnostics", "清除诊断数据"), role: .destructive) {
                         Task {
                             await LocalDiagnostics.shared.removeAll()
                             await reload()
@@ -56,13 +56,13 @@ struct DiagnosticsSettingsView: View {
                     .disabled(events.isEmpty)
                 }
             } header: {
-                SettingsSectionHeader(symbol: "hand.raised.fill", color: .green, title: "Privacy & Control")
+                SettingsSectionHeader(symbol: "hand.raised.fill", color: .green, title: L10n.text("Privacy & Control", "隐私与管理"))
             }
 
             Section {
                 if events.isEmpty {
-                    ContentUnavailableView("No diagnostics yet", systemImage: "waveform.path.ecg",
-                                           description: Text("Use TypeTide or run a backend test to create local events."))
+                    ContentUnavailableView(L10n.text("No diagnostics yet", "暂无诊断数据"), systemImage: "waveform.path.ecg",
+                                           description: Text(L10n.text("Use TypeTide or run a backend test to create local events.", "使用 TypeTide 或运行后端测试后，会生成本地事件。")))
                 } else {
                     ForEach(events.suffix(12).reversed()) { event in
                         HStack {
@@ -80,10 +80,10 @@ struct DiagnosticsSettingsView: View {
                     }
                 }
             } header: {
-                SettingsSectionHeader(symbol: "clock.arrow.circlepath", color: .blue, title: "Recent Events")
+                SettingsSectionHeader(symbol: "clock.arrow.circlepath", color: .blue, title: L10n.text("Recent Events", "最近事件"))
             }
         }
-        .settingsPage("Diagnostics")
+        .settingsPage(L10n.text("Diagnostics", "诊断"))
         .task { await reload() }
         .fileExporter(
             isPresented: $isExporting,

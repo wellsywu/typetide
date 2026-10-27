@@ -31,7 +31,7 @@ final class SystemSpeechProvider: NSObject, SpeechProvider {
         let utterance = AVSpeechUtterance(string: request.text)
         if let voiceID = request.voiceID {
             guard let voice = AVSpeechSynthesisVoice(identifier: voiceID) else {
-                throw SpeechError.engine("the selected voice is no longer installed")
+                throw SpeechError.engine(L10n.backgroundText("the selected voice is no longer installed", "所选语音已被移除"))
             }
             utterance.voice = voice
         }
