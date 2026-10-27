@@ -61,7 +61,8 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 - `src/Translator.*` — task-aware (`TranslationTask::Translate/Explain`) provider interface; `ModelProfile`, `ResolveExplainProfile`, `ExplainSystemPrompt`; Ollama NDJSON + OpenAI SSE streaming over WinHTTP; in-memory LRU cache. Ollama requests send `"think": false` (retry without on 400) — thinking models (qwen3 family) otherwise stall for minutes on hidden reasoning.
 - `src/OllamaModels.*` — `/api/tags` model list (settings dropdown) + auto-replace an uninstalled configured model at startup.
 - `src/Language.*` — 10 languages, prompts, detection (script ranges + Latin stopword scoring).
-- `src/PopupWindow.*` — streaming translation popup (Listen / Copy / Replace, Esc / click-outside dismiss).
+- `src/PopupWindow.*` — streaming translation popup (Listen / Copy / Replace, Esc / click-outside dismiss). Placement is decided once at open (`popupplacement::ChooseFrame`): the top edge never moves, height only grows while streaming (body capped at 320 px, then scrolls and follows the tail), deltas are re-laid out at most every 50 ms; very tall selections anchor to the pointer.
+- `src/ThemedButton.*` — dark-mode check box / radio labels via `NM_CUSTOMDRAW` (the dark theme ignores `WM_CTLCOLORBTN` and draws them near-black).
 - `src/Speech.*` / `src/SapiSpeech.cpp` — read aloud: `speech::Service` → `speech::Provider`; SAPI 5 (Desktop + OneCore voices), async with `WM_APP_TTS_EVENT` notifications, `SPF_IS_NOT_XML` always. `TypeTide.exe --selftest-speech` speaks a real sample.
 - `src/SelectionIcon.*` / `src/SelectionMonitor.*` — floating icon & auto-translate triggers (WH_MOUSE_LL).
 - `src/SettingsWindow.*` — native settings dialog (tabs: General, Backend, Explain, Language, Shortcuts, Behavior, About); General → Interface language switches the UI live.
