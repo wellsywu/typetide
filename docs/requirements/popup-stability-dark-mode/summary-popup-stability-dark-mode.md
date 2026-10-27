@@ -53,7 +53,11 @@
 8. **用户自建的 `windows/build` 翻译完成时闪退**（用户追加）
    崩溃转储 `crash-20261027-133531.dmp`：读空指针（0xC0000005），栈回溯为 `App::handle`（`WM_APP_TR_DONE`）→ `util::Trim(PopupWindow::shared().translation())` → STL `find_first_not_of`，传入的字符串长度 3415、数据指针为 0。
    根因不是代码逻辑，而是**增量构建不完整**：`App.cpp.obj` 停留在 13:10，`PopupWindow.h` 13:23 新增成员后没有重编，`App` 内联的 `translation()` 仍按旧布局取偏移，读到垃圾字符串。Ninja 对它记录的头文件依赖数为 0。原因是 MSVC 中文版 `/showIncludes` 前缀"注意: 包含文件:"随控制台代码页编码：配置时控制台为 UTF-8，构建时为 GBK（936），字节对不上，Ninja 记录不到任何头文件依赖，此后改头文件都不会触发重编。已在 936 代码页下复现；`VSLANG=1033` 因未装英文语言包无效。
-   → `cmake --build windows/build --clean-first` 全量重建，依赖恢复（`App.cpp.obj` 18 项），自检全过。防复发方案待用户确认。
+   → `cmake --build windows/build --clean-first` 全量重建，依赖恢复（`App.cpp.obj` 18 项），自检全过。
+   → 防复发（用户选方案 A）：新增 `windows/scripts/build-dev.ps1`，`build-release.ps1` 也改为经它构建。
+   - 进一步排查发现：CMake 在**首次配置时**把当时代码页的前缀字节写进 `rules.ninja`（UTF-8 控制台写 `e6 b3 a8…`，GBK 控制台写 `d7 a2…`）；换代码页**重新配置**还会把前缀转成乱码。所以"构建时强制 UTF-8"单独并不够：GBK 下配置的目录反而会被它弄坏。
+   - 脚本因此做两件事：构建期间固定 UTF-8；构建前用 `cl` 实测前缀并与 `rules.ninja` 比对，不一致就删掉 `CMakeFiles` / `CMakeCache.txt` 重新配置（全量重建）。
+   - 验证：在 GBK 控制台下，分别对 GBK 配置和 UTF-8 配置的目录运行脚本；前者被识别并重建，后者保持不动。随后修改 `PopupWindow.h`，依赖它的 5 个文件全部重编，自检通过。
 
 ## 待办（需人工）
 

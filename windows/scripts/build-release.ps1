@@ -11,12 +11,7 @@ $win = Join-Path $root "windows"
 $version = (Get-Content (Join-Path $root "VERSION") -Raw).Trim()
 Write-Output "building TypeTide for Windows v$version"
 
-# --- 定位工具链 ---
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw "Visual Studio with C++ workload not found" }
-$devcmd = Join-Path $vs "Common7\Tools\VsDevCmd.bat"
-
+# --- 定位工具链（Visual Studio 由 build-dev.ps1 定位）---
 $innoRegistryKeys = @(
     "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1",
     "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1",
@@ -35,13 +30,9 @@ $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
 if (-not $iscc) { throw "Inno Setup 6 not found (winget install JRSoftware.InnoSetup)" }
 
 # --- 构建 exe（版本号已由 bump-version.sh 写进 CMakeLists/rc/manifest）---
-# VsDevCmd 内部会往 stderr 吐无害噪音（vswhere 提示）；在 Stop 策略 + 管道下
-# 会被 PowerShell 当成致命错误，这里临时放宽，靠退出码判断成败。
-$eap = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-cmd /c "`"$devcmd`" -arch=amd64 -no_logo 2>nul && cd /d `"$win`" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build" 2>&1 | ForEach-Object { "$_" }
-$ErrorActionPreference = $eap
-if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
+# 经 build-dev.ps1 构建：固定 UTF-8 代码页并校验 Ninja 头文件依赖前缀，
+# 避免增量构建产出新旧类布局混用的 exe。自检在下面单独跑。
+& (Join-Path $win "scripts\build-dev.ps1") -SkipTests
 $exe = Join-Path $win "build\TypeTide.exe"
 if (-not (Test-Path $exe)) { throw "TypeTide.exe not produced" }
 

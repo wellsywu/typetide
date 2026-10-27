@@ -181,12 +181,10 @@ open TypeTide.xcodeproj          # ⌘R 运行
 
 Windows：
 ```powershell
-cd windows
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build             # → build/TypeTide.exe
+windows\scripts\build-dev.ps1   # → windows/build/TypeTide.exe，并跑 --selftest
 ```
 
-要求：Windows 10+、Visual Studio 2022+（MSVC、CMake、Ninja）。请在 *Developer PowerShell for VS* 里执行上面的命令（普通 PowerShell 的 PATH 里没有 `cmake`），重新编译前先退出正在运行的 TypeTide（exe 会被锁住）。打安装包和便携 zip：`windows\scripts\build-release.ps1`。零第三方依赖——纯 Win32 + WinHTTP + UI Automation。编译、打包、朗读用法、架构与测试体系见 [windows/README.md](windows/README.md)。
+要求：Windows 10+、Visual Studio 2022+（MSVC、CMake、Ninja）。脚本会自己定位 Visual Studio，并保证中文版 MSVC 下增量编译正确；重新编译前先退出正在运行的 TypeTide（exe 会被锁住）。打安装包和便携 zip：`windows\scripts\build-release.ps1`。零第三方依赖——纯 Win32 + WinHTTP + UI Automation。编译、打包、朗读用法、架构与测试体系见 [windows/README.md](windows/README.md)。
 
 **发版** —— 双端共享一个版本号（根目录 `VERSION` 文件），可以以任意先后顺序附着到同一个 GitHub release：
 

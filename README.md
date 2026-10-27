@@ -190,12 +190,10 @@ Requirements: macOS 26+, Xcode 26+ with Swift 6.2+ and the Metal Toolchain (`xco
 
 Windows:
 ```powershell
-cd windows
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build             # → build/TypeTide.exe
+windows\scripts\build-dev.ps1   # → windows/build/TypeTide.exe, then runs --selftest
 ```
 
-Requirements: Windows 10+, Visual Studio 2022+ (MSVC, CMake, Ninja). Run these from *Developer PowerShell for VS* — `cmake` is not on a plain PowerShell PATH — and quit a running TypeTide before rebuilding (the exe is locked). Installer + portable zip: `windows\scripts\build-release.ps1`. No third-party dependencies — pure Win32 + WinHTTP + UI Automation. See [windows/README.md](windows/README.md) for build, packaging, read-aloud usage, architecture and the test harness.
+Requirements: Windows 10+, Visual Studio 2022+ (MSVC, CMake, Ninja). The script finds Visual Studio itself and keeps incremental builds correct on non-English MSVC; quit a running TypeTide before rebuilding (the exe is locked). Installer + portable zip: `windows\scripts\build-release.ps1`. No third-party dependencies — pure Win32 + WinHTTP + UI Automation. See [windows/README.md](windows/README.md) for build, packaging, read-aloud usage, architecture and the test harness.
 
 **Releasing** — both platforms share one version (root `VERSION` file) and attach to the same GitHub release tag, in either order:
 

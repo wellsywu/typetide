@@ -70,18 +70,21 @@ Offline, using the voices Windows already has — selected text never leaves the
 Requirements: Windows 10+, Visual Studio 2022+ / Build Tools (MSVC toolset,
 CMake, Ninja — all bundled with the "Desktop development with C++" workload).
 
-`cmake` and `cl` are **not** on the PATH of a plain PowerShell; load the VS
-developer environment first (or open *Developer PowerShell for VS* from the
-Start menu):
+Build from a plain PowerShell (the script loads the VS developer environment
+itself):
 
 ```powershell
-# plain PowerShell → VS developer environment (adjust the path to your VS edition/version)
-& "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64
-
-cd windows
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # first time only
-cmake --build build                                  # → build\TypeTide.exe
+windows\scripts\build-dev.ps1           # → windows\build\TypeTide.exe, then --selftest
+windows\scripts\build-dev.ps1 -Clean    # full rebuild
 ```
+
+Use the script rather than calling `cmake --build` yourself. Localized
+(e.g. Chinese) MSVC prints the `/showIncludes` prefix in the console code page,
+and CMake stores the bytes it saw at configure time. Building under a different
+code page silently drops Ninja's header dependencies: header edits then rebuild
+only some objects, and the exe crashes because objects disagree on class layouts.
+The script pins UTF-8 and reconfigures automatically when the stored prefix
+does not match.
 
 Rebuilding after a code change:
 
@@ -89,9 +92,8 @@ Rebuilding after a code change:
    `build\TypeTide.exe` is locked and linking fails with
    `LNK1104: cannot open file 'TypeTide.exe'`. Because TypeTide is single-instance,
    launching a new build while the old one runs only opens the old one's Settings.
-2. `cmake --build build`
-3. `build\TypeTide.exe --selftest` (should end with `all tests passed`), then start
-   `build\TypeTide.exe`.
+2. `windows\scripts\build-dev.ps1` (ends with `all tests passed`), then start
+   `windows\build\TypeTide.exe`.
 
 ## Package (installer + portable zip)
 

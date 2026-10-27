@@ -4,10 +4,8 @@ Run this checklist from a clean Windows 10 or 11 VM and once on a daily-use
 machine. Keep the app data isolated while testing:
 
 ```powershell
+scripts\build-dev.ps1        # builds and runs --selftest with an isolated data dir
 $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-build\TypeTide.exe --selftest
 ```
 
 ## Automated gates

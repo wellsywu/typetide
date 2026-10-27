@@ -82,9 +82,10 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 ### Build
 
 ```powershell
-cd windows
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+windows\scripts\build-dev.ps1          # build windows/build + --selftest; -Clean for a full rebuild
 ```
+
+Always build through `build-dev.ps1` (`build-release.ps1` uses it too). Localized MSVC prints the `/showIncludes` prefix in the console code page, and CMake stores the bytes it saw at configure time. If you configure and build under different code pages, Ninja records no header dependencies, so header edits leave stale objects with an old class layout, and the app crashes at runtime. The script pins UTF-8, compares the `cl` prefix with `rules.ninja`, and reconfigures from scratch when they differ.
 
 ## Releases
 
