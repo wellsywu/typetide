@@ -7,6 +7,31 @@
 
 namespace popupplacement {
 
+// 弹窗尺寸设置的取值范围（逻辑像素，与 macOS 一致）
+constexpr int kMinWidth = 360;
+constexpr int kMinHeight = 200;
+constexpr int kLimitMax = 1200;
+constexpr int kDefaultMaxWidth = 520;
+constexpr int kDefaultMaxHeight = 440;
+
+/// 设置里的最大宽/高：越界回落默认值
+inline int SanitizeMaxWidth(int v) { return v >= kMinWidth && v <= kLimitMax ? v : kDefaultMaxWidth; }
+inline int SanitizeMaxHeight(int v) { return v >= kMinHeight && v <= kLimitMax ? v : kDefaultMaxHeight; }
+
+/// 记住的手动尺寸：0 = 自动；其余夹进 [最小, 上限]
+inline int SanitizeManualSize(int v, int minimum) { return v <= 0 ? 0 : std::clamp(v, minimum, kLimitMax); }
+
+/// 把 width×height 夹进 [minW, maxW]×[minH, maxH]，再夹进工作区（四周留 margin）。
+/// 下限优先于上限（上限小于下限时取下限）。
+inline SIZE ClampSize(int width, int height, int minW, int minH, int maxW, int maxH,
+                      const RECT& wa, int margin) {
+    const int areaW = (int)(wa.right - wa.left) - margin * 2;
+    const int areaH = (int)(wa.bottom - wa.top) - margin * 2;
+    const int hiW = std::max(minW, std::min(maxW, areaW));
+    const int hiH = std::max(minH, std::min(maxH, areaH));
+    return SIZE{std::clamp(width, minW, hiW), std::clamp(height, minH, hiH)};
+}
+
 /// 把左上角 (x,y)、尺寸 width×height 的窗口夹进工作区 wa（四周留 margin），返回新左上角。
 /// 窗口比工作区还大时贴左/上边。
 inline POINT ClampToWorkArea(int x, int y, int width, int height, const RECT& wa, int margin) {

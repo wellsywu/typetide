@@ -1,7 +1,11 @@
 #include "SelfTests.h"
 #include "PopupPlacement.h"
 #include "PopupWindow.h"
+#include "Settings.h"
 #include "TestSupport.h"
+#include "Util.h"
+#include <cstdlib>
+#include <string>
 
 using selftest::Check;
 
@@ -125,9 +129,203 @@ void RunStreamingStabilitySelfTests() {
     popup.close();
 }
 
+// 弹窗测试改写尺寸设置并会落盘：隔离数据目录，结束后恢复设置与环境变量
+struct PopupTestState {
+    Settings settings = Settings::shared();
+    std::wstring environment;
+    bool hadEnvironment = false;
+
+    PopupTestState() {
+        wchar_t buffer[MAX_PATH]{};
+        hadEnvironment = GetEnvironmentVariableW(L"TYPETIDE_DATA_DIR", buffer, MAX_PATH) != 0;
+        environment = buffer;
+        SetEnvironmentVariableW(L"TYPETIDE_DATA_DIR", (util::AppDataDir() + L"\\selftest-popup").c_str());
+        Settings& s = Settings::shared();
+        s.popupDismiss = PopupDismiss::ClickOutside;
+        s.popupMaxWidth = popupplacement::kDefaultMaxWidth;
+        s.popupMaxHeight = popupplacement::kDefaultMaxHeight;
+        s.popupWidth = s.popupHeight = 0;
+    }
+    ~PopupTestState() {
+        PopupWindow::shared().close();
+        Settings::shared() = settings;
+        SetEnvironmentVariableW(L"TYPETIDE_DATA_DIR", hadEnvironment ? environment.c_str() : nullptr);
+    }
+};
+
+void RunSizeRuleSelfTests() {
+    const RECT wa{0, 0, 1920, 1040};
+    SIZE s = popupplacement::ClampSize(600, 400, 360, 200, 520, 440, wa, 8);
+    Check(s.cx == 520 && s.cy == 400, "size is capped by the configured maximum");
+    s = popupplacement::ClampSize(100, 50, 360, 200, 520, 440, wa, 8);
+    Check(s.cx == 360 && s.cy == 200, "size never drops below the minimum");
+    s = popupplacement::ClampSize(1100, 900, 360, 200, 1200, 1200, RECT{0, 0, 1000, 700}, 8);
+    Check(s.cx == 1000 - 16 && s.cy == 700 - 16, "size is capped by the work area");
+    s = popupplacement::ClampSize(400, 300, 500, 200, 450, 440, wa, 8);
+    Check(s.cx == 500, "minimum wins over a smaller maximum");
+    Check(popupplacement::SanitizeMaxWidth(5000) == 520 && popupplacement::SanitizeMaxWidth(800) == 800 &&
+          popupplacement::SanitizeMaxHeight(10) == 440,
+          "out-of-range maximums fall back to defaults");
+    Check(popupplacement::SanitizeManualSize(0, 360) == 0 && popupplacement::SanitizeManualSize(100, 360) == 360,
+          "manual size: 0 means automatic, small values are raised to the minimum");
+}
+
+void RunPopupSettingsSelfTests() {
+    Settings& s = Settings::shared();
+    s.popupDismiss = PopupDismiss::Manual;
+    s.popupMaxWidth = 800;
+    s.popupMaxHeight = 600;
+    s.popupWidth = 640;
+    s.popupHeight = 380;
+    Check(s.save(), "popup settings saved");
+    Settings loaded;
+    loaded.load();
+    Check(loaded.popupDismiss == PopupDismiss::Manual && loaded.popupMaxWidth == 800 &&
+          loaded.popupMaxHeight == 600 && loaded.popupWidth == 640 && loaded.popupHeight == 380,
+          "popup settings round-trip");
+    s.popupMaxWidth = 5000;
+    s.popupWidth = 100;
+    s.popupHeight = 0;
+    s.save();
+    loaded.load();
+    Check(loaded.popupMaxWidth == 520 && loaded.popupWidth == 0 && loaded.popupHeight == 0,
+          "invalid popup sizes are sanitized on load");
+    s.popupDismiss = PopupDismiss::ClickOutside;
+    s.popupMaxWidth = popupplacement::kDefaultMaxWidth;
+    s.popupMaxHeight = popupplacement::kDefaultMaxHeight;
+    s.popupWidth = s.popupHeight = 0;
+}
+
+void RunResizeAndDismissSelfTests() {
+    printf("[popup resize and close mode]\n");
+    RunSizeRuleSelfTests();
+    RunPopupSettingsSelfTests();
+
+    Settings& s = Settings::shared();
+    s.popupMaxWidth = 1000;
+    s.popupMaxHeight = 1000;
+    auto& popup = PopupWindow::shared();
+    const RECT anchor{200, 200, 300, 220};
+    popup.show(L"resize test", Language::English, anchor, false);
+    HWND window = OwnPopupWindow();
+    Check(window != nullptr, "resize popup created");
+    if (!window) return;
+    const int dpi = (int)GetDpiForWindow(window);
+
+    RECT before{}, after{};
+    GetWindowRect(window, &before);
+    int width = before.right - before.left, height = before.bottom - before.top;
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(width - 2, 60));
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(width - 2 + 60, 60));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(width - 2 + 60, 60));
+    GetWindowRect(window, &after);
+    // 尺寸以逻辑像素记忆，非 100% 缩放下换算回物理像素可能差 1
+    auto within1 = [](LONG a, LONG b) { return std::abs(a - b) <= 1; };
+    Check(after.left == before.left && within1(after.right - after.left, width + 60),
+          "right edge drag widens the popup", RectText(before) + " -> " + RectText(after));
+    Check(after.right - after.left == MulDiv(s.popupWidth, dpi, 96), "dragged width is remembered");
+
+    before = after;
+    width = before.right - before.left;
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 60));
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(2 - 40, 60));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(2 - 40, 60));
+    GetWindowRect(window, &after);
+    Check(within1(after.right, before.right) && within1(after.right - after.left, width + 40),
+          "left edge drag keeps the right edge fixed", RectText(before) + " -> " + RectText(after));
+
+    before = after;
+    height = before.bottom - before.top;
+    SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, height - 2));
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100, height - 2 + 50));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(100, height - 2 + 50));
+    GetWindowRect(window, &after);
+    Check(after.top == before.top && within1(after.bottom - after.top, height + 50),
+          "bottom edge drag makes the popup taller", RectText(before) + " -> " + RectText(after));
+    Settings saved;
+    saved.load();
+    Check(saved.popupWidth == s.popupWidth && saved.popupHeight == s.popupHeight && saved.popupHeight > 0,
+          "remembered size is saved when the drag ends");
+    const LONG rememberedW = after.right - after.left, rememberedH = after.bottom - after.top;
+    popup.appendDelta(L"Short");
+    popup.finishTranslation();
+    GetWindowRect(window, &after);
+    Check(after.right - after.left == rememberedW && after.bottom - after.top == rememberedH,
+          "manual size does not shrink to the content");
+    popup.close();
+
+    popup.show(L"next", Language::English, anchor, false);
+    window = OwnPopupWindow();
+    if (!window) return;
+    GetWindowRect(window, &after);
+    Check(after.right - after.left == rememberedW && after.bottom - after.top == rememberedH,
+          "next popup opens at the remembered size", RectText(after));
+    popup.close();
+
+    // 仅手动关闭：新的翻译复用同一个窗口，位置不变，并通知旧请求结束
+    s.popupWidth = s.popupHeight = 0;
+    s.popupDismiss = PopupDismiss::Manual;
+    popup.show(L"first", Language::English, anchor, false);
+    HWND first = OwnPopupWindow();
+    RECT firstRect{};
+    GetWindowRect(first, &firstRect);
+    int closedCalls = 0;
+    popup.onClosed = [&closedCalls] { ++closedCalls; };
+    popup.show(L"second", Language::English, RECT{900, 600, 1000, 620}, false);
+    HWND second = OwnPopupWindow();
+    RECT secondRect{};
+    GetWindowRect(second, &secondRect);
+    Check(first && first == second && IsWindow(first), "manual close mode reuses the open popup");
+    Check(secondRect.left == firstRect.left && secondRect.top == firstRect.top,
+          "reused popup keeps its position", RectText(firstRect) + " -> " + RectText(secondRect));
+    Check(closedCalls == 1, "previous request is told the popup moved on", std::to_string(closedCalls));
+    popup.onClosed = nullptr;
+    popup.close();
+    Check(!IsWindow(first), "close button path still closes in manual mode");
+
+    s.popupDismiss = PopupDismiss::ClickOutside;
+    popup.show(L"first", Language::English, anchor, false);
+    first = OwnPopupWindow();
+    popup.show(L"second", Language::English, anchor, false);
+    second = OwnPopupWindow();
+    Check(first && second && !IsWindow(first), "click-outside mode recreates the popup for each translation");
+    popup.close();
+
+    // Esc 走系统热键：前台是管理员窗口时，低级键盘钩子收不到按键
+    constexpr int kProbeId = 0xB000;
+    auto escFree = [] {
+        if (!RegisterHotKey(nullptr, kProbeId, MOD_NOREPEAT, VK_ESCAPE)) return false;
+        UnregisterHotKey(nullptr, kProbeId);
+        return true;
+    };
+    if (!escFree()) {
+        printf("  skip Esc hotkey checks: another app has registered Esc\n");
+        return;
+    }
+    for (PopupDismiss mode : {PopupDismiss::ClickOutside, PopupDismiss::Manual}) {
+        const std::string name = mode == PopupDismiss::Manual ? "manual" : "click outside";
+        s.popupDismiss = mode;
+        popup.show(L"esc", Language::English, anchor, false);
+        if (mode == PopupDismiss::Manual) popup.show(L"esc again", Language::English, anchor, false);
+        window = OwnPopupWindow();
+        Check(popup.escUsesHotkey() && !escFree(), "Esc is held as a system hotkey while the popup is open", name);
+        SendMessageW(window, WM_HOTKEY, PopupWindow::kEscHotkeyId, MAKELPARAM(0, VK_ESCAPE));
+        Check(!popup.isVisible() && !IsWindow(window), "Esc hotkey closes the popup", name);
+        Check(escFree(), "Esc is released after the popup closes", name);
+    }
+    s.popupDismiss = PopupDismiss::ClickOutside;
+    if (RegisterHotKey(nullptr, kProbeId, MOD_NOREPEAT, VK_ESCAPE)) {
+        popup.show(L"esc taken", Language::English, anchor, false);
+        Check(popup.isVisible() && !popup.escUsesHotkey(), "Esc falls back to the keyboard hook when another app holds it");
+        popup.close();
+        UnregisterHotKey(nullptr, kProbeId);
+    }
+}
+
 } // namespace
 
 void RunPopupPlacementSelfTests() {
+    PopupTestState state;
     printf("[popup placement]\n");
     const RECT wa{0, 0, 1920, 1040};
     POINT kept = popupplacement::ClampToWorkArea(100, 200, 420, 300, wa, 8);
@@ -185,4 +383,5 @@ void RunPopupPlacementSelfTests() {
     popup.close();
 
     RunStreamingStabilitySelfTests();
+    RunResizeAndDismissSelfTests();
 }

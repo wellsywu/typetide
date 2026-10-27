@@ -16,8 +16,9 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
   contracts (prompt markers + model profile resolution), explain settings
   round-trip, popup placement clamping and header drag, and interface
   localization (language resolution, persistence, live settings refresh),
-  popup streaming stability (fixed top edge, no flip, height cap), and dark
-  check box / radio label rendering.
+  popup streaming stability (fixed top edge, no flip, height cap), popup
+  resize and close mode (size limits, edge resize remembered and saved,
+  manual-close reuse, Esc system hotkey and its hook fallback), and dark check box / radio label rendering.
 - Start `scripts\mock-openai.ps1`, then run `scripts\test-e2e.ps1` and
   `scripts\test-e2e-wpf.ps1`. Both clipboard fallback and UI Automation paths
   must capture, stream, replace, and restore the original clipboard.
@@ -45,6 +46,8 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
   and restoring defaults brings back Alt+D / Alt+R.
 - Test Notepad, a Chromium/Electron app, a WPF app, and a browser text field.
   Confirm Copy, Replace, Escape/click-outside cancellation, and Ctrl+Z undo.
+  Repeat Escape with an app running as administrator in front: the popup
+  still closes in both close modes.
 - Switch Windows between light and dark mode while Settings is open. Navigation,
   fields, labels, popup, and title bar remain legible and update without restart.
 - Verify Ollama model discovery, missing-model auto-selection, preload, and a

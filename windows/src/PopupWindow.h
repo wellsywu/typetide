@@ -125,8 +125,30 @@ private:
     void moveDrag(POINT screenPoint);
     void endDrag();
 
+    // 边缘缩放：左/右/下边与下方两角（上边是标题栏拖动区）。尺寸记进设置，之后弹窗沿用
+    enum ResizeEdge : unsigned { kEdgeNone = 0, kEdgeLeft = 1, kEdgeRight = 2, kEdgeBottom = 4 };
+    unsigned resizeEdge_ = kEdgeNone;
+    RECT resizeStartRect_{};
+    int minWidth_ = 0, minHeight_ = 0;  // 手动缩放下限（物理像素，随布局更新）
+    unsigned edgeAt(POINT clientPt) const;
+    void moveResize(POINT screenPoint);
+    void endResize();
+
+    // 仅手动关闭（✕ / Esc）：点外部不关，新的翻译复用本弹窗
+    bool keepOpen_ = false;
+
     RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{}, rcSwitch_{};
     HFONT fontHeader_ = nullptr, fontBody_ = nullptr, fontSmall_ = nullptr;
 
     int mouseHookId_ = 0, keyHookId_ = 0;
+    // Esc 优先注册成系统热键：前台是管理员窗口时，低级键盘钩子收不到按键（UIPI），热键不受影响。
+    // 注册失败（Esc 被别的程序占用）才退回钩子。
+    bool escHotkey_ = false;
+    void registerEscHotkey();  // 注册失败则装键盘钩子兜底
+    void unregisterEscHotkey();
+
+public:
+    // 自检用：Esc 当前是否走系统热键
+    bool escUsesHotkey() const { return escHotkey_; }
+    static constexpr int kEscHotkeyId = 1;
 };

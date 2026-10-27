@@ -1,6 +1,7 @@
 #include "SettingsWindow.h"
 #include "Localization.h"
 #include "PopupWindow.h"
+#include "PopupPlacement.h"
 #include "App.h"
 #include "BuiltInModel.h"
 #include "LaunchAtLogin.h"
@@ -80,6 +81,8 @@ enum CtrlId : int {
     kReadStyleLabel, kReadStyle, kRewriteStyleLabel, kRewriteStyle,
     kSpeechRateLabel, kSpeechRate, kNativeVoiceLabel, kNativeVoice, kNativeVoicePreview,
     kForeignVoiceLabel, kForeignVoice, kForeignVoicePreview, kAutoSpeak, kSpeechHint,
+    kPopupDismissLabel, kPopupDismiss, kPopupSizeLabel, kPopupMaxWidth, kPopupTimes, kPopupMaxHeight,
+    kPopupResetSize, kPopupHint, kPopupDismissHint, kPopupUnit,
     // Skip apps
     kSkipEdit, kSkipAdd, kSkipList, kSkipRemove, kSkipHint,
     // Diagnostics
@@ -881,6 +884,21 @@ void buildPages() {
              x, y + 304, w, 22, kAutoSpeak),
         makeLabel(i18n::Text(L"Uses Windows voices offline — text never leaves this PC. Add voices in Windows Settings → Time & language → Speech.", L"使用 Windows 离线语音，文本不会离开本机。可在 Windows 设置 → 时间和语言 → 语音中添加语音。"),
                   x, y + 334, w, kSpeechHint),
+        makeLabel(i18n::Text(L"POPUP", L"弹窗"), x, y + 386, w, -1, true),
+        // 同一行控件按 24px 输入框对齐：下拉框/标签 +3，按钮高 26 上移 1
+        makeLabel(i18n::Text(L"Close popup:", L"关闭弹窗："), x, y + 413, 140, kPopupDismissLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 410, 250, 120, kPopupDismiss),
+        makeLabel(i18n::Text(L"Keep open: the next translation reuses the open popup.", L"常驻时，新的翻译会复用当前弹窗。"),
+                  x + 150, y + 440, w - 150, kPopupDismissHint),
+        makeLabel(i18n::Text(L"Max size:", L"最大尺寸："), x, y + 471, 140, kPopupSizeLabel),
+        make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_CENTER, x + 150, y + 468, 60, 24, kPopupMaxWidth),
+        make(L"STATIC", L"×", SS_CENTER, x + 210, y + 471, 20, 18, kPopupTimes),
+        make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_CENTER, x + 230, y + 468, 60, 24, kPopupMaxHeight),
+        makeLabel(i18n::Text(L"px", L"像素"), x + 298, y + 471, 40, kPopupUnit),
+        make(L"BUTTON", i18n::Text(L"Reset to auto size", L"恢复自动大小"), WS_TABSTOP | BS_PUSHBUTTON, x + 350, y + 467, 150, 26, kPopupResetSize),
+        makeLabel(i18n::Text(L"Grows with the text up to this size. Drag the left, right or bottom edge to set your own size; it's remembered.",
+                             L"弹窗随内容变大，不超过此尺寸；拖动左、右、下边缘可自定义大小，并会记住。"),
+                  x + 150, y + 500, w - 150, kPopupHint),
     };
     g.pages[kPageBehavior].insert(g.pages[kPageBehavior].end(), controls.begin(), controls.end());
     }
@@ -908,6 +926,13 @@ void buildPages() {
     fillVoiceCombos();
     CheckDlgButton(g.hwnd, kAutoSpeak, s.autoSpeakTranslation ? BST_CHECKED : BST_UNCHECKED);
     SetWindowPos(ctrl(kSpeechHint), nullptr, px(x), px(y + 334), px(w), px(40), SWP_NOZORDER);
+    for (const wchar_t* item : {i18n::Text(L"Click outside or press Esc", L"点击外部或按 Esc"),
+                                i18n::Text(L"Only ✕ or Esc (keep open)", L"仅 ✕ 或 Esc（常驻）")})
+        SendMessageW(ctrl(kPopupDismiss), CB_ADDSTRING, 0, (LPARAM)item);
+    SendMessageW(ctrl(kPopupDismiss), CB_SETCURSEL, s.popupDismiss == PopupDismiss::Manual ? 1 : 0, 0);
+    SetWindowTextW(ctrl(kPopupMaxWidth), std::to_wstring(s.popupMaxWidth).c_str());
+    SetWindowTextW(ctrl(kPopupMaxHeight), std::to_wstring(s.popupMaxHeight).c_str());
+    SetWindowPos(ctrl(kPopupHint), nullptr, px(x + 150), px(y + 500), px(w - 150), px(36), SWP_NOZORDER);
 
     // --- Skip Apps ---
     y = 82;
@@ -1360,6 +1385,27 @@ void onCommand(int id, int code) {
     case kAutoSpeak:
         s.autoSpeakTranslation = IsDlgButtonChecked(g.hwnd, kAutoSpeak) == BST_CHECKED;
         break;
+    case kPopupDismiss:
+        if (code != CBN_SELCHANGE) return;
+        s.popupDismiss = SendMessageW(ctrl(kPopupDismiss), CB_GETCURSEL, 0, 0) == 1 ? PopupDismiss::Manual
+                                                                                    : PopupDismiss::ClickOutside;
+        break;
+    case kPopupMaxWidth:
+    case kPopupMaxHeight: {
+        // 输入过程中的中间值（如 "5"）不能生效，离开输入框时再夹进范围并写回
+        if (code != EN_KILLFOCUS) return;
+        const bool isWidth = id == kPopupMaxWidth;
+        const int typed = _wtoi(editText(ctrl(id)).c_str());
+        const int minimum = isWidth ? popupplacement::kMinWidth : popupplacement::kMinHeight;
+        int& field = isWidth ? s.popupMaxWidth : s.popupMaxHeight;
+        field = typed <= 0 ? (isWidth ? popupplacement::kDefaultMaxWidth : popupplacement::kDefaultMaxHeight)
+                           : std::clamp(typed, minimum, popupplacement::kLimitMax);
+        SetWindowTextW(ctrl(id), std::to_wstring(field).c_str());
+        break;
+    }
+    case kPopupResetSize:
+        s.popupWidth = s.popupHeight = 0;
+        break;
 
     case kSkipAdd: {
         std::wstring app = util::Trim(editText(ctrl(kSkipEdit)));
@@ -1428,7 +1474,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lp);
-        info->ptMinTrackSize = {px(760), px(520)};
+        info->ptMinTrackSize = {px(760), px(660)};
         return 0;
     }
     case WM_SIZE:
@@ -1561,7 +1607,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return (LRESULT)pageBrush();
         }
         SetBkMode((HDC)wp, TRANSPARENT);
-        SetTextColor((HDC)wp, textColor());
+        const int id = GetDlgCtrlID((HWND)lp);
+        SetTextColor((HDC)wp, id == kPopupHint || id == kPopupDismissHint ? secondaryColor() : textColor());
         return (LRESULT)pageBrush();
     }
     case WM_CTLCOLOREDIT: {
@@ -1647,7 +1694,7 @@ void open(HWND appWindow) {
     (void)registered;
 
     g.dpi = GetDpiForSystem();
-    int w = px(820), h = px(560);
+    int w = px(820), h = px(680);
     RECT wr{0, 0, w, h};
     AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
 

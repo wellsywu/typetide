@@ -4,6 +4,7 @@
 #include "Clipboard.h"
 #include "Hooks.h"
 #include "PopupPlacement.h"
+#include "Settings.h"
 #include "Util.h"
 #include "UITheme.h"
 #include <dwmapi.h>
@@ -18,8 +19,8 @@ constexpr UINT_PTR kCopiedTimer = 1;
 constexpr UINT_PTR kTideTimer = 2;
 constexpr UINT_PTR kLayoutTimer = PopupWindow::kLayoutTimerId;
 constexpr UINT kLayoutDelayMs = 50;
-constexpr int kBodyMaxHeight = 320;  // 正文限高（逻辑像素），超出在弹窗内滚动
 constexpr UINT kDragMouse = WM_APP + 101;
+constexpr int kResizeGrip = 6;  // 边缘缩放感应宽度（逻辑像素）
 
 bool systemPrefersDark() {
     DWORD v = 1, size = sizeof(v);
@@ -48,7 +49,20 @@ LRESULT CALLBACK PopupWindow::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 void PopupWindow::show(const std::wstring& original, Language target, RECT anchor, bool showReplace) {
-    close();
+    // 仅手动关闭模式：已有弹窗就复用，只换内容，位置与尺寸不变
+    keepOpen_ = Settings::shared().popupDismiss == PopupDismiss::Manual;
+    const bool reuse = keepOpen_ && hwnd_;
+    if (reuse) {
+        // 与关闭时一样通知 App（取消旧请求、停止朗读）；先取出再调用，App 随后会重设回调
+        auto closed = std::move(onClosed);
+        onClosed = nullptr;
+        if (closed) closed();
+        flushLayout();
+        endDrag();
+        endResize();
+    } else {
+        close();
+    }
 
     original_ = original;
     translation_.clear();
@@ -65,18 +79,24 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     animationsEnabled_ = clientAnimations == TRUE;
     scrollY_ = 0;
     followTail_ = true;
-    framed_ = false;
-    streamHeight_ = 0;
     layoutPending_ = false;
     target_ = target;
-    anchor_ = anchor;
     showReplace_ = showReplace;
     mode_ = PopupMode::Translation;
     hover_ = Region::None;
-    dragging_ = false;
-    userMoved_ = false;
     dark_ = systemPrefersDark();
     highContrast_ = ui::highContrastEnabled();
+    if (reuse) {
+        layoutAndResize();
+        SetTimer(hwnd_, kTideTimer, animationsEnabled_ ? 33 : 160, nullptr);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    framed_ = false;
+    streamHeight_ = 0;
+    anchor_ = anchor;
+    dragging_ = false;
+    userMoved_ = false;
 
     static bool registered = [] {
         WNDCLASSW wc{};
@@ -116,6 +136,7 @@ void PopupWindow::close() {
     if (!hwnd_) return;
     KillTimer(hwnd_, kTideTimer);
     removeDismissMonitors();
+    endResize();        // 正在缩放时也要把尺寸存下来
     dragging_ = false;  // DestroyWindow 会自动释放 capture
     HWND h = hwnd_;
     hwnd_ = nullptr;
@@ -250,14 +271,20 @@ void PopupWindow::layoutAndResize() {
     MONITORINFO sizeInfo{sizeof(sizeInfo)};
     GetMonitorInfoW(sizeMon, &sizeInfo);
     const int workWidth = sizeInfo.rcWork.right - sizeInfo.rcWork.left;
+    const int workHeight = sizeInfo.rcWork.bottom - sizeInfo.rcWork.top;
     const int padX = px(ui::spacing::Large);
-    width_ = std::clamp(workWidth / 3, px(ui::control::PopupMinWidth),
-                        px(ui::control::PopupMaxWidth));
+    const int gap = px(8);
+    // 尺寸上限来自设置；用户拖过边缘则沿用记住的尺寸（主线程读设置）
+    const Settings& settings = Settings::shared();
+    const int maxW = std::min(px(popupplacement::SanitizeMaxWidth(settings.popupMaxWidth)), workWidth - gap * 2);
+    const int maxH = std::min(px(popupplacement::SanitizeMaxHeight(settings.popupMaxHeight)), workHeight - gap * 2);
+    const bool manualSize = settings.popupWidth > 0 && settings.popupHeight > 0;
     // 按钮行（Explain + Listen + Copy + Replace）在最窄弹窗里也要放得下；
-    // 按可能出现的全部按钮预留，按钮出现时宽度不再变化
-    const int buttonRowW = padX * 2 + px(70) + (showReplace_ ? px(84 + 10) : 0) +
-                           px(84 + 10) + px(96 + 10);
-    width_ = std::max(width_, buttonRowW);
+    // 按可能出现的全部按钮预留，按钮出现、模式切换时宽度都不变
+    const int buttonRowW = padX * 2 + px(70) + px(84 + 10) * 2 + px(96 + 10);
+    minWidth_ = std::max(px(popupplacement::kMinWidth), buttonRowW);
+    width_ = manualSize ? px(settings.popupWidth) : std::max(workWidth / 3, px(popupplacement::kMinWidth));
+    width_ = std::max(minWidth_, std::min(width_, maxW));
     const int width = width_;
     const int headerH = px(36);
     const int padY = px(ui::spacing::Medium);
@@ -291,10 +318,13 @@ void PopupWindow::layoutAndResize() {
     const int chrome = headerH + 1 + padY + (noticeHeight_ ? btnGap + noticeHeight_ : 0) +
                        btnGap + btnH + padY;
     const int minHeight = chrome + px(20);
-    const int desired = chrome + std::min(textHeight_, px(kBodyMaxHeight));
+    minHeight_ = std::max(px(popupplacement::kMinHeight), minHeight);
+    // 自动：随内容长到上限；手动：用记住的高度（内容在框内滚动）
+    const int desired = manualSize
+        ? std::max(minHeight_, std::min(px(settings.popupHeight), std::max(maxH, minHeight_)))
+        : std::max(minHeight, std::min(chrome + textHeight_, maxH));
 
     // 定位：打开时一次性决定左上角（之后顶边不动，只向下长）；拖动过则以当前位置为准
-    const int gap = px(8);
     if (!framed_ && !userMoved_) {
         MONITORINFO mi{sizeof(mi)};
         GetMonitorInfoW(MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST), &mi);
@@ -320,7 +350,7 @@ void PopupWindow::layoutAndResize() {
 
     // 流式期间只增不减（避免先缩后涨）；超出可用高度后正文在弹窗内滚动
     int height = desired;
-    if (!finished_ && error_.empty()) height = std::max(height, streamHeight_);
+    if (!manualSize && !finished_ && error_.empty()) height = std::max(height, streamHeight_);
     height = std::min(height, std::max(limit, minHeight));
     streamHeight_ = height;
     if (userMoved_) {
@@ -583,7 +613,8 @@ PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
 
 bool PopupWindow::inDragArea(POINT pt) const {
     const int headerH = MulDiv(36, (int)dpi_, 96);
-    return pt.x >= 0 && pt.x < width_ && pt.y >= 0 && pt.y < headerH && hitTest(pt) == Region::None;
+    return pt.x >= 0 && pt.x < width_ && pt.y >= 0 && pt.y < headerH && hitTest(pt) == Region::None &&
+           edgeAt(pt) == kEdgeNone;
 }
 
 void PopupWindow::moveDrag(POINT screenPoint) {
@@ -599,7 +630,54 @@ void PopupWindow::moveDrag(POINT screenPoint) {
 
 void PopupWindow::endDrag() {
     dragging_ = false;
-    if (GetCapture() == hwnd_) ReleaseCapture();
+    if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+}
+
+unsigned PopupWindow::edgeAt(POINT pt) const {
+    if (!hwnd_) return kEdgeNone;
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    const int grip = MulDiv(kResizeGrip, (int)dpi_, 96);
+    if (!PtInRect(&client, pt)) return kEdgeNone;
+    unsigned edge = kEdgeNone;
+    if (pt.x < grip) edge |= kEdgeLeft;
+    else if (pt.x >= client.right - grip) edge |= kEdgeRight;
+    if (pt.y >= client.bottom - grip) edge |= kEdgeBottom;
+    return edge;
+}
+
+void PopupWindow::moveResize(POINT screenPoint) {
+    if (resizeEdge_ == kEdgeNone || !hwnd_) return;
+    const int dx = screenPoint.x - dragStartCursor_.x;
+    const int dy = screenPoint.y - dragStartCursor_.y;
+    const RECT& r = resizeStartRect_;
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (resizeEdge_ & kEdgeRight) w += dx;
+    if (resizeEdge_ & kEdgeLeft) w -= dx;
+    if (resizeEdge_ & kEdgeBottom) h += dy;
+
+    auto px = [&](int v) { return MulDiv(v, (int)dpi_, 96); };
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+    Settings& s = Settings::shared();
+    const SIZE size = popupplacement::ClampSize(
+        w, h, minWidth_, minHeight_, px(popupplacement::SanitizeMaxWidth(s.popupMaxWidth)),
+        px(popupplacement::SanitizeMaxHeight(s.popupMaxHeight)), mi.rcWork, px(8));
+    // 拖左边时右边不动
+    const int x = (resizeEdge_ & kEdgeLeft) ? r.right - size.cx : r.left;
+    s.popupWidth = MulDiv(size.cx, 96, (int)dpi_);
+    s.popupHeight = MulDiv(size.cy, 96, (int)dpi_);
+    userMoved_ = true;  // 位置也交给用户：之后布局保持当前位置
+    SetWindowPos(hwnd_, nullptr, x, r.top, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    layoutAndResize();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void PopupWindow::endResize() {
+    if (resizeEdge_ == kEdgeNone) return;
+    resizeEdge_ = kEdgeNone;
+    if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+    Settings::shared().save();  // 松手才落盘
 }
 
 void PopupWindow::showLangMenu() {
@@ -617,10 +695,14 @@ void PopupWindow::showLangMenu() {
     // 保证 Replace 仍粘贴回目标应用。
     HWND prevFg = GetForegroundWindow();
     menuOpen_ = true;
+    // 菜单打开期间让出 Esc，只关菜单
+    const bool hadEscHotkey = escHotkey_;
+    unregisterEscHotkey();
     SetForegroundWindow(hwnd_);
     UINT cmd = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN,
                                     at.x, at.y, 0, hwnd_, nullptr);
     menuOpen_ = false;
+    if (hadEscHotkey) registerEscHotkey();
     DestroyMenu(menu);
     if (prevFg && prevFg != hwnd_) SetForegroundWindow(prevFg);
 
@@ -634,16 +716,24 @@ void PopupWindow::installDismissMonitors() {
     mouseHookId_ = hooks::AddMouse([this](WPARAM event, POINT pt) {
         // A NOACTIVATE popup cannot rely on foreground mouse capture outside its
         // bounds. Forward global drag events; keep window work out of the hook.
-        if (hwnd_ && dragging_ && (event == WM_MOUSEMOVE || event == WM_LBUTTONUP)) {
+        if (hwnd_ && (dragging_ || resizeEdge_ != kEdgeNone) &&
+            (event == WM_MOUSEMOVE || event == WM_LBUTTONUP)) {
             PostMessageW(hwnd_, kDragMouse, event, MAKELPARAM(pt.x, pt.y));
             return;
         }
         if (event != WM_LBUTTONDOWN && event != WM_RBUTTONDOWN) return;
-        if (!hwnd_ || menuOpen_) return;
+        if (!hwnd_ || menuOpen_ || keepOpen_) return;  // 仅手动关闭：点外部不关
         RECT wr{};
         GetWindowRect(hwnd_, &wr);
         if (!PtInRect(&wr, pt)) close();
     });
+    registerEscHotkey();
+}
+
+void PopupWindow::registerEscHotkey() {
+    if (!escHotkey_ && hwnd_)
+        escHotkey_ = RegisterHotKey(hwnd_, kEscHotkeyId, MOD_NOREPEAT, VK_ESCAPE) != FALSE;
+    if (escHotkey_ || keyHookId_) return;
     keyHookId_ = hooks::AddKey([this](DWORD vk) {
         if (vk == VK_ESCAPE && hwnd_ && !menuOpen_) {
             close();
@@ -654,9 +744,15 @@ void PopupWindow::installDismissMonitors() {
 }
 
 void PopupWindow::removeDismissMonitors() {
+    unregisterEscHotkey();
     if (mouseHookId_) hooks::RemoveMouse(mouseHookId_);
     if (keyHookId_) hooks::RemoveKey(keyHookId_);
     mouseHookId_ = keyHookId_ = 0;
+}
+
+void PopupWindow::unregisterEscHotkey() {
+    if (escHotkey_ && hwnd_) UnregisterHotKey(hwnd_, kEscHotkeyId);
+    escHotkey_ = false;
 }
 
 LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
@@ -681,10 +777,11 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;
     case WM_MOUSEMOVE: {
-        if (dragging_) {
+        if (dragging_ || resizeEdge_ != kEdgeNone) {
             POINT c{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ClientToScreen(hwnd_, &c);
-            moveDrag(c);
+            if (dragging_) moveDrag(c);
+            else moveResize(c);
             return 0;
         }
         if (!trackingMouse_) {
@@ -708,7 +805,14 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_LBUTTONDOWN: {
-        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};        if (const unsigned edge = edgeAt(pt)) {
+            GetWindowRect(hwnd_, &resizeStartRect_);
+            dragStartCursor_ = pt;
+            ClientToScreen(hwnd_, &dragStartCursor_);
+            resizeEdge_ = edge;
+            SetCapture(hwnd_);
+            return 0;
+        }
         switch (hitTest(pt)) {
         case Region::Close:
             close();
@@ -754,28 +858,37 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
     }
     case WM_LBUTTONUP:
-        if (dragging_) {
-            endDrag();
-        }
+        if (dragging_) endDrag();
+        endResize();
         return 0;
     case kDragMouse:
         if (dragging_) {
             moveDrag({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
             if (wp == WM_LBUTTONUP) endDrag();
+        } else if (resizeEdge_ != kEdgeNone) {
+            moveResize({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+            if (wp == WM_LBUTTONUP) endResize();
         }
         return 0;
     case WM_CANCELMODE:
         endDrag();
+        endResize();
         return 0;
     case WM_CAPTURECHANGED:
         dragging_ = false;
+        endResize();
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
             POINT pt{};
             GetCursorPos(&pt);
             ScreenToClient(hwnd_, &pt);
-            LPCWSTR cursor = dragging_ || inDragArea(pt) ? IDC_SIZEALL
+            const unsigned edge = resizeEdge_ != kEdgeNone ? resizeEdge_ : edgeAt(pt);
+            const bool horizontal = (edge & (kEdgeLeft | kEdgeRight)) != 0;
+            LPCWSTR cursor = edge == kEdgeBottom ? IDC_SIZENS
+                           : horizontal && (edge & kEdgeBottom) ? ((edge & kEdgeLeft) ? IDC_SIZENESW : IDC_SIZENWSE)
+                           : horizontal ? IDC_SIZEWE
+                           : dragging_ || inDragArea(pt) ? IDC_SIZEALL
                            : hitTest(pt) != Region::None ? IDC_HAND : IDC_ARROW;
             SetCursor(LoadCursorW(nullptr, cursor));
             return TRUE;
@@ -821,6 +934,9 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return (LRESULT)translation_.size();
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case WM_HOTKEY:
+        if (wp == kEscHotkeyId && !menuOpen_) close();
+        return 0;
     case WM_DPICHANGED:
         dpi_ = HIWORD(wp);
         updateFonts();

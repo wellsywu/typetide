@@ -14,6 +14,9 @@ enum class TranslationBackend { BuiltIn, Ollama, OpenAI };
 /// 名词解释用哪个后端：Follow = 跟随翻译后端
 enum class ExplainBackend { Follow, Ollama, OpenAI };
 
+/// 弹窗关闭方式：点外部关闭 / 仅手动（✕ 或 Esc）
+enum class PopupDismiss { ClickOutside, Manual };
+
 /// 划词触发方式
 enum class SelectionTrigger {
     None,  // 仅快捷键
@@ -74,6 +77,13 @@ struct Settings {
     bool rewritePreview = false;  // false = 直接替换
     RewriteStyle readStyle = RewriteStyle::Faithful;
     RewriteStyle rewriteStyle = RewriteStyle::Faithful;
+
+    // 弹窗（尺寸均为逻辑像素，取值范围见 PopupPlacement.h）
+    PopupDismiss popupDismiss = PopupDismiss::ClickOutside;
+    int popupMaxWidth = 520;   // 自动与手动尺寸都受限
+    int popupMaxHeight = 440;
+    int popupWidth = 0;        // 用户拖边缘调出的尺寸；0 = 按内容自动
+    int popupHeight = 0;
 
     // 朗读
     double speechRate = 1.0;               // 0.5–2.0 倍速

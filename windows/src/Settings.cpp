@@ -1,5 +1,6 @@
 #include "Settings.h"
 #include "Localization.h"
+#include "PopupPlacement.h"
 #include "Credentials.h"
 #include "Json.h"
 #include "Util.h"
@@ -149,6 +150,14 @@ void Settings::load() {
     if (auto s2 = lang::StyleFromCode(str("readStyle", ""))) readStyle = *s2;
     if (auto s2 = lang::StyleFromCode(str("rewriteStyle", ""))) rewriteStyle = *s2;
 
+    popupDismiss = str("popupDismiss", "clickOutside") == "manual" ? PopupDismiss::Manual
+                                                                 : PopupDismiss::ClickOutside;
+    popupMaxWidth = popupplacement::SanitizeMaxWidth(root["popupMaxWidth"].asInt(popupMaxWidth));
+    popupMaxHeight = popupplacement::SanitizeMaxHeight(root["popupMaxHeight"].asInt(popupMaxHeight));
+    popupWidth = popupplacement::SanitizeManualSize(root["popupWidth"].asInt(0), popupplacement::kMinWidth);
+    popupHeight = popupplacement::SanitizeManualSize(root["popupHeight"].asInt(0), popupplacement::kMinHeight);
+    if (!popupWidth || !popupHeight) popupWidth = popupHeight = 0;  // 只记了一半视为自动
+
     if (root["speechRate"].type() == json::Value::Type::Number) {
         const double rate = root["speechRate"].asNumber(speechRate);
         speechRate = rate >= 0.5 && rate <= 2.0 ? rate : 1.0;
@@ -245,6 +254,12 @@ bool Settings::save() const {
     root["rewritePreview"] = rewritePreview;
     root["readStyle"] = lang::StyleCode(readStyle);
     root["rewriteStyle"] = lang::StyleCode(rewriteStyle);
+
+    root["popupDismiss"] = popupDismiss == PopupDismiss::Manual ? "manual" : "clickOutside";
+    root["popupMaxWidth"] = popupMaxWidth;
+    root["popupMaxHeight"] = popupMaxHeight;
+    root["popupWidth"] = popupWidth;
+    root["popupHeight"] = popupHeight;
 
     root["speechRate"] = speechRate;
     root["autoSpeakTranslation"] = autoSpeakTranslation;
