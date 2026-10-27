@@ -28,6 +28,7 @@ add_executable(TypeTide WIN32
     src/SelectionMonitor.cpp
     src/TrayIcon.cpp
     src/SettingsWindow.cpp
+    src/ThemedButton.cpp
     src/Speech.cpp
     src/SapiSpeech.cpp
     src/LaunchAtLogin.cpp
@@ -37,6 +38,7 @@ add_executable(TypeTide WIN32
     tests/ExplainSelfTests.cpp
     tests/LocalizationSelfTests.cpp
     tests/SettingsLocalizationSelfTests.cpp
+    tests/ThemedButtonSelfTests.cpp
     src/TypeTide.rc
     src/TypeTide.manifest
 )

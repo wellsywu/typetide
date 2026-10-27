@@ -7,3 +7,4 @@ void RunPopupPlacementSelfTests();
 void RunExplainSelfTests();
 void RunLocalizationSelfTests();
 void RunSettingsLocalizationSelfTests();
+void RunThemedButtonSelfTests();

@@ -4,6 +4,7 @@
 #include "TestSupport.h"
 #include "Util.h"
 #include "Translator.h"
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -94,6 +95,51 @@ struct RestoreTestState {
     }
 };
 
+int Luminance(DWORD bgra) {
+    return (int)(((bgra >> 16) & 0xFF) * 3 + ((bgra >> 8) & 0xFF) * 6 + (bgra & 0xFF)) / 10;
+}
+
+// 让设置窗口把第一个导航项画进内存位图，确认图标与导航背景有足够对比度
+// （暗色模式下图标曾是黑色，几乎看不见）。
+void CheckNavigationIconContrast(HWND window) {
+    using selftest::Check;
+    HWND navigation = nullptr;
+    while ((navigation = FindWindowExW(window, navigation, L"LISTBOX", nullptr)))
+        if (GetWindowLongPtrW(navigation, GWL_STYLE) & LBS_OWNERDRAWFIXED) break;
+    Check(navigation != nullptr, "navigation list found");
+    if (!navigation) return;
+    const int dpi = (int)GetDpiForWindow(window);
+    const int width = MulDiv(200, dpi, 96), height = MulDiv(44, dpi, 96);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    DRAWITEMSTRUCT item{};
+    item.CtlType = ODT_LISTBOX;
+    item.CtlID = (UINT)GetDlgCtrlID(navigation);
+    item.itemID = 0;
+    item.itemAction = ODA_DRAWENTIRE;
+    item.hwndItem = navigation;
+    item.hDC = dc;
+    item.rcItem = {0, 0, width, height};
+    SendMessageW(window, WM_DRAWITEM, item.CtlID, reinterpret_cast<LPARAM>(&item));
+    GdiFlush();
+    const auto* px = static_cast<const DWORD*>(bits);
+    const int background = Luminance(px[MulDiv(8, dpi, 96)]);
+    int contrasting = 0;
+    for (int y = MulDiv(13, dpi, 96); y < MulDiv(29, dpi, 96); ++y)
+        for (int x = MulDiv(16, dpi, 96); x < MulDiv(32, dpi, 96); ++x)
+            if (std::abs(Luminance(px[y * width + x]) - background) > 80) ++contrasting;
+    Check(contrasting > 10, "navigation icon contrasts with its background", std::to_string(contrasting));
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+}
+
 } // namespace
 
 void RunSettingsLocalizationSelfTests() {
@@ -182,4 +228,5 @@ void RunSettingsLocalizationSelfTests() {
     Check(SelectInterfaceLanguage(window, L"简体中文"), "switch UI after backend failure");
     Check(FindWindowExW(window, nullptr, L"STATIC", providerError) != nullptr,
           "language switch preserves provider failure details");
+    CheckNavigationIconContrast(window);
 }

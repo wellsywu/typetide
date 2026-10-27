@@ -9,6 +9,7 @@
 #include "resource.h"
 #include "Settings.h"
 #include "Speech.h"
+#include "ThemedButton.h"
 #include "Translator.h"
 #include "UpdateChecker.h"
 #include "Util.h"
@@ -223,9 +224,10 @@ void updateFirstRunCompletion() {
 
 HWND ctrl(int id) { return GetDlgItem(g.hwnd, id); }
 
-HIMAGELIST createTabImages() {
+// 导航图标按当前主题的文字色绘制（32 位带透明度），暗色模式下不再是黑色
+HIMAGELIST createTabImages(COLORREF color) {
     const int size = px(16);
-    HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR24 | ILC_MASK, kPageCount, 0);
+    HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR32, kPageCount, 0);
     HDC dc = CreateCompatibleDC(nullptr);
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -239,7 +241,7 @@ HIMAGELIST createTabImages() {
                                       reinterpret_cast<void**>(&pixels), nullptr, 0);
     HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
     HBRUSH maskBrush = CreateSolidBrush(RGB(255, 0, 255));
-    HPEN pen = CreatePen(PS_SOLID, std::max(1, px(1)), GetSysColor(COLOR_WINDOWTEXT));
+    HPEN pen = CreatePen(PS_SOLID, std::max(1, px(1)), color);
     HGDIOBJ oldPen = SelectObject(dc, pen);
     HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     auto p = [](int value) { return px(value); };
@@ -304,19 +306,13 @@ HIMAGELIST createTabImages() {
             MoveToEx(dc, p(8), p(7), nullptr); LineTo(dc, p(8), p(12));
             break;
         }
-        std::vector<BYTE> andMask(((size + 15) / 16) * 2 * size, 0xFF);
-        std::vector<BYTE> xorMask(andMask.size(), 0x00);
-        const int rowBytes = ((size + 15) / 16) * 2;
-        for (int yy = 0; yy < size; ++yy) {
-            for (int xx = 0; xx < size; ++xx) {
-                if ((pixels[yy * size + xx] & 0x00FFFFFF) != 0x00FF00FF)
-                    andMask[yy * rowBytes + xx / 8] &= static_cast<BYTE>(~(0x80 >> (xx % 8)));
-            }
-        }
-        HICON iconHandle = CreateIcon(GetModuleHandleW(nullptr), size, size, 1, 1,
-                                      andMask.data(), xorMask.data());
-        ImageList_ReplaceIcon(images, -1, iconHandle);
-        DestroyIcon(iconHandle);
+        // 品红底 → 全透明；笔画 → 不透明（GDI 不写 alpha，需手动补上）
+        GdiFlush();
+        for (int i = 0; i < size * size; ++i)
+            pixels[i] = (pixels[i] & 0x00FFFFFF) == 0x00FF00FF ? 0 : (pixels[i] | 0xFF000000);
+        SelectObject(dc, oldBitmap);
+        ImageList_Add(images, bitmap, nullptr);
+        SelectObject(dc, bitmap);
     }
     SelectObject(dc, oldBrush);
     SelectObject(dc, oldPen);
@@ -1520,6 +1516,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ShellExecuteW(nullptr, L"open", link->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
+        // 暗色主题下复选框/单选框的文字是深色，自绘成页面文字色
+        if (hdr->code == NM_CUSTOMDRAW && g.dark && !g.highContrast) {
+            if (auto result = themedbutton::CustomDraw(*(NMCUSTOMDRAW*)lp, textColor(), secondaryColor(),
+                                                       pageBrush()))
+                return *result;
+        }
         break;
     }
     case WM_DRAWITEM: {
@@ -1586,6 +1588,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
         g.dark = systemUsesDarkMode();
         g.highContrast = ui::highContrastEnabled();
+        if (g.tabImages) ImageList_Destroy(g.tabImages);
+        g.tabImages = createTabImages(textColor());  // 图标颜色随主题切换
         applyTheme(hwnd);
         if (Settings::shared().uiLanguage == "system") {
             const auto previous = i18n::activeLanguage.load(std::memory_order_relaxed);
@@ -1687,7 +1691,7 @@ void open(HWND appWindow) {
                                (HMENU)kTab, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(tab, WM_SETFONT, (WPARAM)g.font, TRUE);
     SendMessageW(tab, LB_SETITEMHEIGHT, 0, px(42));
-    g.tabImages = createTabImages();
+    g.tabImages = createTabImages(textColor());
     const wchar_t* names[] = {i18n::Text(L"General", L"常规"), i18n::Text(L"Translation", L"翻译"), i18n::Text(L"Explain", L"解释"), i18n::Text(L"Languages", L"翻译语言"), i18n::Text(L"Shortcuts", L"快捷键"),
                               i18n::Text(L"Behavior", L"行为"), i18n::Text(L"Excluded apps", L"排除应用"), i18n::Text(L"Diagnostics", L"诊断"), i18n::Text(L"About", L"关于")};
     for (int i = 0; i < kPageCount; ++i) {
