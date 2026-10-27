@@ -1,4 +1,5 @@
 #include "Speech.h"
+#include "Localization.h"
 #include "LocalDiagnostics.h"
 #include "Settings.h"
 #include "Util.h"
@@ -130,9 +131,9 @@ bool Service::speak(const std::wstring& text, std::optional<Language> language, 
     };
 
     std::wstring prepared = PrepareText(text);
-    if (prepared.empty()) return fail(L"There is no text to read aloud.", "empty");
+    if (prepared.empty()) return fail(i18n::Text(L"There is no text to read aloud.", L"没有可朗读的文本。"), "empty");
     Provider* p = provider();
-    if (!p) return fail(L"Speech is not available.", "engine");
+    if (!p) return fail(i18n::Text(L"Speech is not available.", L"朗读功能不可用。"), "engine");
 
     const Settings& s = Settings::shared();
     Request request{++nextId_, prepared, L"", s.speechRate};
@@ -142,8 +143,9 @@ bool Service::speak(const std::wstring& text, std::optional<Language> language, 
         auto voice = SelectVoice(*voices_, *language, it != s.speechVoices.end() ? it->second : L"");
         if (!voice) {
             voices_.reset();  // 下次重新枚举，用户可能正去安装语音
-            std::wstring message = L"No " + util::Widen(lang::PromptName(*language)) +
-                L" voice is installed. Add one in Windows Settings → Time & language → Speech.";
+            std::wstring message = i18n::Text(L"No ", L"尚未安装 ") + util::Widen(lang::PromptName(*language)) +
+                i18n::Text(L" voice is installed. Add one in Windows Settings → Time & language → Speech.",
+                           L" 语音。请在 Windows 设置 → 时间和语言 → 语音中添加。");
             if (error) *error = message;
             diagnostics::Record("speech", "failure", "system", {}, "noVoice", -1, -1, (int)prepared.size());
             return false;
@@ -154,7 +156,7 @@ bool Service::speak(const std::wstring& text, std::optional<Language> language, 
     if (speakingId_) finish("cancelled");
     std::wstring engineError;
     if (!p->speak(request, &engineError)) {
-        if (error) *error = L"Couldn't read aloud: " + engineError;
+        if (error) *error = i18n::Text(L"Couldn't read aloud: ", L"无法朗读：") + engineError;
         diagnostics::Record("speech", "failure", "system", {}, "engine", -1, -1, (int)prepared.size());
         if (onStateChanged) onStateChanged();
         return false;

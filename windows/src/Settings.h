@@ -41,6 +41,7 @@ struct Hotkey {
 };
 
 struct Settings {
+    std::string uiLanguage = "system"; // system / en / zh-CN; independent of translation languages
     bool enabled = true;
     TranslationBackend backend = TranslationBackend::BuiltIn;
 

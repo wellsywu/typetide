@@ -4,6 +4,7 @@
 //  音色同时枚举 Desktop 与 OneCore（Win10/11 自带、覆盖语言更多）两类令牌。
 //
 #include "Speech.h"
+#include "Localization.h"
 #include "Util.h"
 #include <sapi.h>
 #include <map>
@@ -68,14 +69,14 @@ public:
             if (SUCCEEDED(hr)) hr = token->SetId(nullptr, request.voiceId.c_str(), FALSE);
             if (FAILED(hr)) {
                 release(token);
-                if (error) *error = hrMessage(L"voice unavailable", hr);
+                if (error) *error = hrMessage(i18n::Text(L"voice unavailable", L"语音不可用"), hr);
                 return false;
             }
         }
         HRESULT hr = voice_->SetVoice(token);  // nullptr = 系统默认音色
         release(token);
         if (FAILED(hr)) {
-            if (error) *error = hrMessage(L"voice unavailable", hr);
+            if (error) *error = hrMessage(i18n::Text(L"voice unavailable", L"语音不可用"), hr);
             return false;
         }
         voice_->SetRate(SapiRate(request.rate));
@@ -84,7 +85,7 @@ public:
         // SPF_IS_NOT_XML：选中文字绝不能被当作 SAPI XML/SSML 标记解析
         hr = voice_->Speak(request.text.c_str(), SPF_ASYNC | SPF_IS_NOT_XML, &stream);
         if (FAILED(hr)) {
-            if (error) *error = hrMessage(L"speech engine error", hr);
+            if (error) *error = hrMessage(i18n::Text(L"speech engine error", L"语音引擎错误"), hr);
             return false;
         }
         streams_.clear();  // 之前的流已被清空
@@ -128,7 +129,7 @@ private:
         HRESULT hr = CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_ALL, IID_ISpVoice, (void**)&voice_);
         if (FAILED(hr)) {
             voice_ = nullptr;
-            if (error) *error = hrMessage(L"speech engine unavailable", hr);
+            if (error) *error = hrMessage(i18n::Text(L"speech engine unavailable", L"语音引擎不可用"), hr);
             return false;
         }
         const ULONGLONG interest = SPFEI(SPEI_START_INPUT_STREAM) | SPFEI(SPEI_END_INPUT_STREAM) |

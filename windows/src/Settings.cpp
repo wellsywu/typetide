@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "Localization.h"
 #include "Credentials.h"
 #include "Json.h"
 #include "Util.h"
@@ -6,7 +7,7 @@
 #include <sstream>
 
 std::wstring Hotkey::displayString() const {
-    if (!isConfigured()) return L"Not set";
+    if (!isConfigured()) return i18n::Text(L"Not set", L"未设置");
     std::wstring s;
     if (modifiers & MOD_CONTROL) s += L"Ctrl+";
     if (modifiers & MOD_SHIFT) s += L"Shift+";
@@ -75,6 +76,7 @@ void Settings::load() {
     };
 
     enabled = boolean("enabled", enabled);
+    uiLanguage = i18n::NormalizeLanguage(str("uiLanguage", "system"));
     const std::string backendCode = str("backend", "builtin");
     backend = backendCode == "builtin" ? TranslationBackend::BuiltIn
             : backendCode == "openai" ? TranslationBackend::OpenAI : TranslationBackend::Ollama;
@@ -190,6 +192,7 @@ void Settings::load() {
 bool Settings::save() const {
     json::Object root;
     root["enabled"] = enabled;
+    root["uiLanguage"] = i18n::NormalizeLanguage(uiLanguage);
     root["backend"] = backend == TranslationBackend::BuiltIn ? "builtin"
                     : backend == TranslationBackend::OpenAI ? "openai" : "ollama";
 

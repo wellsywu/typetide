@@ -35,6 +35,8 @@ add_executable(TypeTide WIN32
     src/SelfTest.cpp
     tests/PopupPlacementSelfTests.cpp
     tests/ExplainSelfTests.cpp
+    tests/LocalizationSelfTests.cpp
+    tests/SettingsLocalizationSelfTests.cpp
     src/TypeTide.rc
     src/TypeTide.manifest
 )

@@ -1,4 +1,5 @@
 #include "PopupWindow.h"
+#include "Localization.h"
 #include "BrandMark.h"
 #include "Clipboard.h"
 #include "Hooks.h"
@@ -15,6 +16,7 @@ namespace {
 constexpr wchar_t kClassName[] = L"TypeTidePopup";
 constexpr UINT_PTR kCopiedTimer = 1;
 constexpr UINT_PTR kTideTimer = 2;
+constexpr UINT kDragMouse = WM_APP + 101;
 
 bool systemPrefersDark() {
     DWORD v = 1, size = sizeof(v);
@@ -221,7 +223,8 @@ void PopupWindow::layoutAndResize() {
     const int s100 = (int)dpi_;
     auto px = [&](int v) { return MulDiv(v, s100, 96); };
 
-    HMONITOR sizeMon = MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST);
+    HMONITOR sizeMon = userMoved_ ? MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)
+                                 : MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST);
     MONITORINFO sizeInfo{sizeof(sizeInfo)};
     GetMonitorInfoW(sizeMon, &sizeInfo);
     const int workWidth = sizeInfo.rcWork.right - sizeInfo.rcWork.left;
@@ -371,7 +374,7 @@ void PopupWindow::paint(HDC dc) {
     brand::DrawMark(dc, rcMark, ui::Accent);
     SetTextColor(dc, th.secondary);
     RECT rcBrand{rcMark.right + px(4), 0, client.right, headerH};
-    DrawTextW(dc, mode_ == PopupMode::Explanation ? L"TypeTide · Explain" : L"TypeTide", -1, &rcBrand,
+    DrawTextW(dc, mode_ == PopupMode::Explanation ? i18n::Text(L"TypeTide · Explain", L"TypeTide · 解释") : L"TypeTide", -1, &rcBrand,
               DT_SINGLELINE | DT_VCENTER);
 
     // 目标语言 chip
@@ -474,7 +477,7 @@ void PopupWindow::paint(HDC dc) {
         RECT progress{clipText.left, clipText.bottom - px(18), clipText.right, clipText.bottom};
         if (translation_.empty()) {
             progress.right -= px(34);
-            DrawTextW(dc, mode_ == PopupMode::Explanation ? L"Explaining" : L"Translating", -1, &progress,
+            DrawTextW(dc, mode_ == PopupMode::Explanation ? i18n::Text(L"Explaining", L"正在解释") : i18n::Text(L"Translating", L"正在翻译"), -1, &progress,
                       DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         }
         const int activeDot = static_cast<int>((tideTick_ / 2) % 3);
@@ -529,16 +532,16 @@ void PopupWindow::paint(HDC dc) {
         DrawTextW(dc, label, -1, (RECT*)&r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     };
     if (showSwitch())
-        drawButton(rcSwitch_, mode_ == PopupMode::Translation ? L"📖 Explain" : L"Translation",
+        drawButton(rcSwitch_, mode_ == PopupMode::Translation ? i18n::Text(L"📖 Explain", L"📖 解释") : i18n::Text(L"Translation", L"译文"),
                    false, hover_ == Region::Switch);
     if (!translation_.empty() && error_.empty()) {
         if (showListen())
-            drawButton(rcListen_, speaking_ ? L"■ Stop" : L"🔊 Listen", false, hover_ == Region::Listen);
-        drawButton(rcCopy_, copiedFlash_ ? L"Copied ✓" : L"Copy", false, hover_ == Region::Copy);
-        if (replaceVisible()) drawButton(rcReplace_, L"Replace", true, hover_ == Region::Replace);
+            drawButton(rcListen_, speaking_ ? i18n::Text(L"■ Stop", L"■ 停止") : i18n::Text(L"🔊 Listen", L"🔊 朗读"), false, hover_ == Region::Listen);
+        drawButton(rcCopy_, copiedFlash_ ? i18n::Text(L"Copied ✓", L"已复制 ✓") : i18n::Text(L"Copy", L"复制"), false, hover_ == Region::Copy);
+        if (replaceVisible()) drawButton(rcReplace_, i18n::Text(L"Replace", L"替换"), true, hover_ == Region::Replace);
     }
     if (!error_.empty() && onRetry)
-        drawButton(rcRetry_, L"Retry", true, hover_ == Region::Retry);
+        drawButton(rcRetry_, i18n::Text(L"Retry", L"重试"), true, hover_ == Region::Retry);
 }
 
 PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
@@ -554,7 +557,23 @@ PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
 
 bool PopupWindow::inDragArea(POINT pt) const {
     const int headerH = MulDiv(36, (int)dpi_, 96);
-    return pt.y >= 0 && pt.y < headerH && hitTest(pt) == Region::None;
+    return pt.x >= 0 && pt.x < width_ && pt.y >= 0 && pt.y < headerH && hitTest(pt) == Region::None;
+}
+
+void PopupWindow::moveDrag(POINT screenPoint) {
+    if (!dragging_ || !hwnd_) return;
+    const int dx = screenPoint.x - dragStartCursor_.x;
+    const int dy = screenPoint.y - dragStartCursor_.y;
+    if (!dx && !dy) return;
+    // SetWindowPos can synchronously deliver WM_DPICHANGED: preserve position first.
+    userMoved_ = true;
+    SetWindowPos(hwnd_, nullptr, dragStartWindow_.x + dx, dragStartWindow_.y + dy,
+                 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void PopupWindow::endDrag() {
+    dragging_ = false;
+    if (GetCapture() == hwnd_) ReleaseCapture();
 }
 
 void PopupWindow::showLangMenu() {
@@ -587,6 +606,12 @@ void PopupWindow::showLangMenu() {
 
 void PopupWindow::installDismissMonitors() {
     mouseHookId_ = hooks::AddMouse([this](WPARAM event, POINT pt) {
+        // A NOACTIVATE popup cannot rely on foreground mouse capture outside its
+        // bounds. Forward global drag events; keep window work out of the hook.
+        if (hwnd_ && dragging_ && (event == WM_MOUSEMOVE || event == WM_LBUTTONUP)) {
+            PostMessageW(hwnd_, kDragMouse, event, MAKELPARAM(pt.x, pt.y));
+            return;
+        }
         if (event != WM_LBUTTONDOWN && event != WM_RBUTTONDOWN) return;
         if (!hwnd_ || menuOpen_) return;
         RECT wr{};
@@ -631,12 +656,9 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 1;
     case WM_MOUSEMOVE: {
         if (dragging_) {
-            POINT c{};
-            GetCursorPos(&c);
-            SetWindowPos(hwnd_, nullptr, dragStartWindow_.x + c.x - dragStartCursor_.x,
-                         dragStartWindow_.y + c.y - dragStartCursor_.y, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            userMoved_ = true;
+            POINT c{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(hwnd_, &c);
+            moveDrag(c);
             return 0;
         }
         if (!trackingMouse_) {
@@ -696,7 +718,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (inDragArea(pt)) {
                 RECT wr{};
                 GetWindowRect(hwnd_, &wr);
-                GetCursorPos(&dragStartCursor_);
+                dragStartCursor_ = pt;
+                ClientToScreen(hwnd_, &dragStartCursor_);
                 dragStartWindow_ = {wr.left, wr.top};
                 dragging_ = true;
                 SetCapture(hwnd_);
@@ -706,9 +729,17 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONUP:
         if (dragging_) {
-            dragging_ = false;
-            ReleaseCapture();
+            endDrag();
         }
+        return 0;
+    case kDragMouse:
+        if (dragging_) {
+            moveDrag({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+            if (wp == WM_LBUTTONUP) endDrag();
+        }
+        return 0;
+    case WM_CANCELMODE:
+        endDrag();
         return 0;
     case WM_CAPTURECHANGED:
         dragging_ = false;

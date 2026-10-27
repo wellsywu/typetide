@@ -1,4 +1,5 @@
 #include "App.h"
+#include "Localization.h"
 #include "Hooks.h"
 #include "LocalDiagnostics.h"
 #include "OllamaModels.h"
@@ -57,6 +58,7 @@ LRESULT CALLBACK App::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 bool App::init(HINSTANCE inst) {
+    i18n::SetLanguage(Settings::shared().uiLanguage);
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
@@ -129,8 +131,9 @@ void App::applyEnabledState() {
         if (!hotkeyWarningShown_) {
             hotkeyWarningShown_ = true;
             MessageBoxW(nullptr,
-                        L"Translate, rewrite, explain and read aloud must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
-                        L"TypeTide — duplicate shortcuts", MB_OK | MB_ICONWARNING);
+                        i18n::Text(L"Translate, rewrite, explain and read aloud must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
+                                   L"翻译、改写、解释和朗读必须使用不同的快捷键。请在“设置 → 快捷键”中选择其他组合。"),
+                        i18n::Text(L"TypeTide — duplicate shortcuts", L"TypeTide — 快捷键重复"), MB_OK | MB_ICONWARNING);
         }
         return;
     }
@@ -142,10 +145,10 @@ void App::applyEnabledState() {
         bool& registered;
     };
     Slot slots[] = {
-        {kReadHotkeyId, s.readShortcut, L"Translate selection", readShortcutRegistered_},
-        {kRewriteHotkeyId, s.rewriteShortcut, L"Rewrite & replace", rewriteShortcutRegistered_},
-        {kSpeakHotkeyId, s.speakShortcut, L"Read aloud", speakShortcutRegistered_},
-        {kExplainHotkeyId, s.explainShortcut, L"Explain term", explainShortcutRegistered_},
+        {kReadHotkeyId, s.readShortcut, i18n::Text(L"Translate selection", L"翻译选中文字"), readShortcutRegistered_},
+        {kRewriteHotkeyId, s.rewriteShortcut, i18n::Text(L"Rewrite & replace", L"改写并替换"), rewriteShortcutRegistered_},
+        {kSpeakHotkeyId, s.speakShortcut, i18n::Text(L"Read aloud", L"朗读"), speakShortcutRegistered_},
+        {kExplainHotkeyId, s.explainShortcut, i18n::Text(L"Explain term", L"解释词语"), explainShortcutRegistered_},
     };
     bool anyConfigured = false, allRegistered = true;
     std::wstring unavailable;
@@ -168,10 +171,10 @@ void App::applyEnabledState() {
                         {}, {}, shortcutsReady_ ? "" : (!anyConfigured ? "notConfigured" : "unavailable"));
     if (!allRegistered && !hotkeyWarningShown_) {
         hotkeyWarningShown_ = true;
-        std::wstring message = L"These shortcuts could not be registered:\n\n" + unavailable +
-                               L"\n\nChoose different shortcuts in Settings → Shortcuts.";
+        std::wstring message = i18n::Text(L"These shortcuts could not be registered:\n\n", L"无法注册以下快捷键：\n\n") + unavailable +
+                               i18n::Text(L"\n\nChoose different shortcuts in Settings → Shortcuts.", L"\n\n请在“设置 → 快捷键”中选择其他组合。");
         MessageBoxW(nullptr, message.c_str(),
-                    L"TypeTide — shortcut unavailable", MB_OK | MB_ICONWARNING);
+                    i18n::Text(L"TypeTide — shortcut unavailable", L"TypeTide — 快捷键不可用"), MB_OK | MB_ICONWARNING);
     }
     if (allRegistered) hotkeyWarningShown_ = false;
 
@@ -306,7 +309,7 @@ bool App::rejectIfTooLong(const capture::Capture& cap) {
     if (cap.text.size() <= kMaxInputChars) return false;
     RECT anchor = cap.hasAnchor ? cap.anchor : capture::CursorAnchor();
     wchar_t msg[128];
-    swprintf_s(msg, L"Selection is too long (%zu characters, max %zu)",
+    swprintf_s(msg, i18n::Text(L"Selection is too long (%zu characters, max %zu)", L"所选文字过长（%zu 个字符，最多 %zu 个）"),
                cap.text.size(), kMaxInputChars);
     showErrorPopup(cap.text.substr(0, 80), Settings::shared().nativeLanguage, anchor, msg);
     return true;
@@ -537,7 +540,7 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
                 auto* msg = new RewriteResult{
                     ok && !cleaned.empty(),
                     std::move(cleaned),
-                    emptyResponse ? L"Empty translation" : error,
+                    emptyResponse ? i18n::Text(L"Empty translation", L"译文为空") : error,
                     c.isWholeField,
                     c.hasAnchor ? c.anchor : capture::CursorAnchor(),
                     true,
@@ -700,7 +703,8 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 PopupWindow::shared().setError(done->error);
             else if (util::Trim(PopupWindow::shared().translation()).empty())
                 PopupWindow::shared().setError(PopupWindow::shared().mode() == PopupMode::Explanation
-                                                   ? L"No explanation returned" : L"No translation returned");
+                                                   ? i18n::Text(L"No explanation returned", L"未返回解释内容")
+                                                   : i18n::Text(L"No translation returned", L"未返回译文"));
             else {
                 PopupWindow::shared().finishTranslation();
                 // 自动朗读只针对译文，解释不自动读
@@ -725,13 +729,15 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp) {
             // 终端程序（如 Claude Code）开启鼠标模式后，高亮是程序自己画的，
             // 终端本身没有选区，UIA 与 Ctrl+C 都拿不到；Shift+拖动才是终端原生选区。
-            showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
-                           L"Couldn't read selected text. Terminal apps that capture the mouse (such as "
-                           L"Claude Code) draw their own highlight, which Windows can't see. Hold Shift while "
-                           L"dragging to make a terminal selection, then press the read-aloud shortcut once.");
+            showErrorPopup(i18n::Text(L"No selection", L"未选中文字"), Settings::shared().nativeLanguage, capture::CursorAnchor(),
+                           i18n::Text(L"Couldn't read selected text. Terminal apps that capture the mouse (such as "
+                                      L"Claude Code) draw their own highlight, which Windows can't see. Hold Shift while "
+                                      L"dragging to make a terminal selection, then press the read-aloud shortcut once.",
+                                      L"无法读取选中文字。接管鼠标的终端程序（如 Claude Code）会自行绘制高亮，Windows 无法识别。请按住 Shift 拖动以创建终端选区，然后按一次朗读快捷键。"));
         } else {
-            showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
-                           L"Couldn't read selected text. Select some text, then press the read-aloud shortcut again.");
+            showErrorPopup(i18n::Text(L"No selection", L"未选中文字"), Settings::shared().nativeLanguage, capture::CursorAnchor(),
+                           i18n::Text(L"Couldn't read selected text. Select some text, then press the read-aloud shortcut again.",
+                                      L"无法读取选中文字。请先选中文字，再按一次朗读快捷键。"));
         }
         return 0;
     }
@@ -742,8 +748,9 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
             presentExplain(*cap);
             delete cap;
         } else {
-            showErrorPopup(L"No selection", Settings::shared().nativeLanguage, capture::CursorAnchor(),
-                           L"Couldn't read selected text. Select a word or phrase, then press the explain shortcut again.");
+            showErrorPopup(i18n::Text(L"No selection", L"未选中文字"), Settings::shared().nativeLanguage, capture::CursorAnchor(),
+                           i18n::Text(L"Couldn't read selected text. Select a word or phrase, then press the explain shortcut again.",
+                                      L"无法读取选中文字。请先选中词语或短语，再按一次解释快捷键。"));
         }
         return 0;
     }

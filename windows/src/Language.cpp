@@ -1,4 +1,5 @@
 #include "Language.h"
+#include "Localization.h"
 #include <algorithm>
 #include <cwctype>
 #include <map>
@@ -30,18 +31,18 @@ std::optional<Language> FromCode(const std::string& code) {
 
 const wchar_t* DisplayName(Language l) {
     switch (l) {
-    case Language::English: return L"English";
-    case Language::Chinese: return L"中文 (Chinese)";
-    case Language::Hindi: return L"हिन्दी (Hindi)";
-    case Language::Spanish: return L"Español (Spanish)";
-    case Language::French: return L"Français (French)";
-    case Language::Arabic: return L"العربية (Arabic)";
-    case Language::Bengali: return L"বাংলা (Bengali)";
-    case Language::Russian: return L"Русский (Russian)";
-    case Language::Portuguese: return L"Português (Portuguese)";
-    case Language::Indonesian: return L"Bahasa Indonesia (Indonesian)";
+    case Language::English: return i18n::Text(L"English", L"英语 (English)");
+    case Language::Chinese: return i18n::Text(L"中文 (Chinese)", L"中文");
+    case Language::Hindi: return i18n::Text(L"हिन्दी (Hindi)", L"印地语 (हिन्दी)");
+    case Language::Spanish: return i18n::Text(L"Español (Spanish)", L"西班牙语 (Español)");
+    case Language::French: return i18n::Text(L"Français (French)", L"法语 (Français)");
+    case Language::Arabic: return i18n::Text(L"العربية (Arabic)", L"阿拉伯语 (العربية)");
+    case Language::Bengali: return i18n::Text(L"বাংলা (Bengali)", L"孟加拉语 (বাংলা)");
+    case Language::Russian: return i18n::Text(L"Русский (Russian)", L"俄语 (Русский)");
+    case Language::Portuguese: return i18n::Text(L"Português (Portuguese)", L"葡萄牙语 (Português)");
+    case Language::Indonesian: return i18n::Text(L"Bahasa Indonesia (Indonesian)", L"印尼语 (Bahasa Indonesia)");
     }
-    return L"English";
+    return i18n::Text(L"English", L"英语 (English)");
 }
 
 std::wstring ShortName(Language l) {
@@ -218,12 +219,12 @@ std::optional<RewriteStyle> StyleFromCode(const std::string& s) {
 
 const wchar_t* StyleDisplayName(RewriteStyle s) {
     switch (s) {
-    case RewriteStyle::Faithful: return L"Faithful (plain translation)";
-    case RewriteStyle::Formal: return L"Formal";
-    case RewriteStyle::Casual: return L"Casual / spoken";
-    case RewriteStyle::Polished: return L"Polished";
+    case RewriteStyle::Faithful: return i18n::Text(L"Faithful (plain translation)", L"忠实（直接翻译）");
+    case RewriteStyle::Formal: return i18n::Text(L"Formal", L"正式");
+    case RewriteStyle::Casual: return i18n::Text(L"Casual / spoken", L"轻松 / 口语");
+    case RewriteStyle::Polished: return i18n::Text(L"Polished", L"润色");
     }
-    return L"Faithful";
+    return i18n::Text(L"Faithful", L"忠实");
 }
 
 const char* StyleInstruction(RewriteStyle s) {

@@ -6,6 +6,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include "Localization.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <algorithm>
@@ -133,15 +134,15 @@ bool ensureServer(const std::atomic<bool>& cancel, std::wstring* error) {
         g_server = nullptr;
     }
     if (!g_server) {
-        if (!Installed()) { *error = L"Download the built-in model in Settings → Translation."; return false; }
+        if (!Installed()) { *error = i18n::Text(L"Download the built-in model in Settings → Translation.", L"请在设置 → 翻译中下载内置模型。"); return false; }
         const std::wstring exe = helperPath();
         if (exe.empty() || GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            *error = L"Bundled inference runtime is missing. Reinstall TypeTide.";
+            *error = i18n::Text(L"Bundled inference runtime is missing. Reinstall TypeTide.", L"缺少内置推理运行时，请重新安装 TypeTide。");
             return false;
         }
         g_port = freeLoopbackPort();
         g_key = newKey();
-        if (!g_port || g_key.empty()) { *error = L"Cannot initialize local inference."; return false; }
+        if (!g_port || g_key.empty()) { *error = i18n::Text(L"Cannot initialize local inference.", L"无法初始化本地推理。"); return false; }
         std::wstring command = L"\"" + exe + L"\" --model \"" + ModelPath() + L"\" --host 127.0.0.1 --port " +
             std::to_wstring(g_port) + L" --ctx-size 4096 --parallel 1 --n-gpu-layers 0 --no-webui --no-warmup"
             L" --no-jinja --chat-template gemma --sleep-idle-seconds 120 --api-key " + g_key;
@@ -151,34 +152,34 @@ bool ensureServer(const std::atomic<bool>& cancel, std::wstring* error) {
         PROCESS_INFORMATION process{};
         if (!CreateProcessW(exe.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
                             CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
-            *error = L"Cannot start bundled inference runtime.";
+            *error = i18n::Text(L"Cannot start bundled inference runtime.", L"无法启动内置推理运行时。");
             return false;
         }
         CloseHandle(process.hThread);
         g_server = process.hProcess;
     }
     for (int attempt = 0; attempt < 600; ++attempt) {
-        if (cancel.load()) { *error = L"Cancelled"; return false; }
+        if (cancel.load()) { *error = i18n::Text(L"Cancelled", L"已取消"); return false; }
         if (WaitForSingleObject(g_server, 0) != WAIT_TIMEOUT) {
-            *error = L"Bundled inference runtime exited during model loading.";
+            *error = i18n::Text(L"Bundled inference runtime exited during model loading.", L"内置推理运行时在加载模型时退出。");
             return false;
         }
         http::Result health = http::Get(endpoint(L"/health"));
         if (health.ok) return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
-    *error = L"Timed out while loading the built-in model.";
+    *error = i18n::Text(L"Timed out while loading the built-in model.", L"加载内置模型超时。");
     return false;
 }
 
 std::string promptFor(const TranslationRequest& request, std::wstring* error) {
     if (request.style != RewriteStyle::Faithful) {
-        *error = L"Built-in translation supports Faithful only. Choose Ollama or API for other styles.";
+        *error = i18n::Text(L"Built-in translation supports Faithful only. Choose Ollama or API for other styles.", L"内置翻译仅支持忠实风格。使用其他风格请选择 Ollama 或 API。");
         return {};
     }
     auto source = request.source ? request.source : lang::Detect(request.text);
     if (!source) {
-        *error = L"Source language is unclear. Choose a fixed translation direction in Languages.";
+        *error = i18n::Text(L"Source language is unclear. Choose a fixed translation direction in Languages.", L"无法确定源语言。请在语言设置中选择固定翻译方向。");
         return {};
     }
     std::string from = lang::PromptName(*source), to = lang::PromptName(request.target);
@@ -212,17 +213,17 @@ bool Download(const std::atomic<bool>& cancel,
               std::wstring* error) {
     if (Installed()) return true;
     const std::wstring path = ModelPath();
-    if (path.empty()) { *error = L"Cannot locate local model directory."; return false; }
+    if (path.empty()) { *error = i18n::Text(L"Cannot locate local model directory.", L"找不到本地模型目录。"); return false; }
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    if (ec) { *error = L"Cannot create local model directory."; return false; }
+    if (ec) { *error = i18n::Text(L"Cannot create local model directory.", L"无法创建本地模型目录。"); return false; }
     const std::wstring staging = path + L".download";
     if (std::filesystem::exists(staging) && hashMatches(staging)) {
         if (MoveFileExW(staging.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     }
     HANDLE file = CreateFileW(staging.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) { *error = L"Cannot write model download."; return false; }
+    if (file == INVALID_HANDLE_VALUE) { *error = i18n::Text(L"Cannot write model download.", L"无法写入下载的模型文件。"); return false; }
     bool success = false;
     do {
         URL_COMPONENTS parts{};
@@ -230,30 +231,30 @@ bool Download(const std::atomic<bool>& cancel,
         wchar_t host[256]{}, urlPath[2048]{};
         parts.lpszHostName = host; parts.dwHostNameLength = 256;
         parts.lpszUrlPath = urlPath; parts.dwUrlPathLength = 2048;
-        if (!WinHttpCrackUrl(kModelURL, 0, 0, &parts)) { *error = L"Invalid model URL."; break; }
+        if (!WinHttpCrackUrl(kModelURL, 0, 0, &parts)) { *error = i18n::Text(L"Invalid model URL.", L"模型下载地址无效。"); break; }
         InternetHandle session(WinHttpOpen(L"TypeTide/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-        if (!session) { *error = L"Cannot start model download."; break; }
+        if (!session) { *error = i18n::Text(L"Cannot start model download.", L"无法开始下载模型。"); break; }
         WinHttpSetTimeouts(session.value, 10000, 10000, 60000, 60000);
         InternetHandle connection(WinHttpConnect(session.value, host, parts.nPort, 0));
-        if (!connection) { *error = L"Cannot connect to model host."; break; }
+        if (!connection) { *error = i18n::Text(L"Cannot connect to model host.", L"无法连接模型下载服务器。"); break; }
         InternetHandle request(WinHttpOpenRequest(connection.value, L"GET", urlPath, nullptr,
                                                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                                WINHTTP_FLAG_SECURE));
         if (!request || !WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
                                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
             !WinHttpReceiveResponse(request.value, nullptr)) {
-            *error = L"Model download failed. Please retry."; break;
+            *error = i18n::Text(L"Model download failed. Please retry.", L"模型下载失败，请重试。"); break;
         }
         DWORD status = 0, size = sizeof(status);
         WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
-        if (status != 200) { *error = L"Model download returned HTTP " + std::to_wstring(status); break; }
+        if (status != 200) { *error = i18n::Text(L"Model download returned HTTP ", L"模型下载返回 HTTP ") + std::to_wstring(status); break; }
         std::vector<char> buffer(1024 * 1024);
         int64_t received = 0;
         bool readOk = true;
         for (;;) {
-            if (cancel.load()) { *error = L"Download cancelled."; readOk = false; break; }
+            if (cancel.load()) { *error = i18n::Text(L"Download cancelled.", L"下载已取消。"); readOk = false; break; }
             DWORD available = 0;
             if (!WinHttpQueryDataAvailable(request.value, &available)) { readOk = false; break; }
             if (!available) break;
@@ -266,18 +267,18 @@ bool Download(const std::atomic<bool>& cancel,
                 }
                 received += got;
                 available -= got;
-                progress(std::min(1.0, double(received) / double(kModelBytes)), L"Downloading TranslateGemma…");
+                progress(std::min(1.0, double(received) / double(kModelBytes)), i18n::Text(L"Downloading TranslateGemma…", L"正在下载 TranslateGemma…"));
             }
             if (!readOk) break;
         }
-        if (!readOk) { if (error->empty()) *error = L"Model download interrupted. Please retry."; break; }
-        if (received != kModelBytes) { *error = L"Model download size mismatch. Please retry."; break; }
+        if (!readOk) { if (error->empty()) *error = i18n::Text(L"Model download interrupted. Please retry.", L"模型下载中断，请重试。"); break; }
+        if (received != kModelBytes) { *error = i18n::Text(L"Model download size mismatch. Please retry.", L"模型文件大小不符，请重试。"); break; }
         FlushFileBuffers(file);
         CloseHandle(file); file = INVALID_HANDLE_VALUE;
-        progress(1.0, L"Verifying SHA-256…");
-        if (!hashMatches(staging)) { *error = L"Model SHA-256 mismatch. Please retry."; break; }
+        progress(1.0, i18n::Text(L"Verifying SHA-256…", L"正在校验 SHA-256…"));
+        if (!hashMatches(staging)) { *error = i18n::Text(L"Model SHA-256 mismatch. Please retry.", L"模型 SHA-256 校验失败，请重试。"); break; }
         if (!MoveFileExW(staging.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            *error = L"Cannot finish model installation."; break;
+            *error = i18n::Text(L"Cannot finish model installation.", L"无法完成模型安装。"); break;
         }
         success = true;
     } while (false);
@@ -290,7 +291,7 @@ bool Stream(const TranslationRequest& request, uint64_t id,
             const translator::DeltaFn& onDelta, const std::atomic<bool>& cancel,
             std::wstring* full, std::wstring* error) {
     if (request.text.size() > 16384) {
-        *error = L"Selection is too long for the built-in model. Select a shorter passage.";
+        *error = i18n::Text(L"Selection is too long for the built-in model. Select a shorter passage.", L"所选文本超出内置模型的长度限制，请选择较短的段落。");
         return false;
     }
     const std::string prompt = promptFor(request, error);
@@ -304,13 +305,13 @@ bool Stream(const TranslationRequest& request, uint64_t id,
     std::string tokenResponse;
     auto tokensResult = http::PostStream(endpoint(L"/tokenize"), json::Value(std::move(tokenize)).dump(), auth,
         [&](const char* bytes, size_t count) { tokenResponse.append(bytes, count); }, cancel);
-    if (!tokensResult.ok) { *error = L"Built-in tokenizer failed: " + util::Widen(tokensResult.error); return false; }
+    if (!tokensResult.ok) { *error = i18n::Text(L"Built-in tokenizer failed: ", L"内置分词器失败：") + util::Widen(tokensResult.error); return false; }
     bool parsed = false;
     json::Value tokens = json::Parse(tokenResponse, &parsed);
     const json::Array* tokenArray = tokens["tokens"].array();
-    if (!parsed || !tokenArray) { *error = L"Built-in tokenizer returned invalid data."; return false; }
+    if (!parsed || !tokenArray) { *error = i18n::Text(L"Built-in tokenizer returned invalid data.", L"内置分词器返回了无效数据。"); return false; }
     if (tokenArray->size() > 2048) {
-        *error = L"Selection is too long for the built-in model. Select a shorter passage.";
+        *error = i18n::Text(L"Selection is too long for the built-in model. Select a shorter passage.", L"所选文本超出内置模型的长度限制，请选择较短的段落。");
         return false;
     }
     json::Object body;
@@ -352,9 +353,9 @@ bool Stream(const TranslationRequest& request, uint64_t id,
             }
         }, cancel);
     if (!lineBuffer.empty()) processLine(lineBuffer);
-    if (!result.ok) { *error = L"Built-in inference failed: " + util::Widen(result.error); return false; }
-    if (!sawStop) { *error = L"Built-in inference ended without a completion signal."; return false; }
-    if (limit || truncated) { *error = L"Translation exceeded the built-in model limit; partial output was discarded."; return false; }
+    if (!result.ok) { *error = i18n::Text(L"Built-in inference failed: ", L"内置推理失败：") + util::Widen(result.error); return false; }
+    if (!sawStop) { *error = i18n::Text(L"Built-in inference ended without a completion signal.", L"内置推理结束，但未收到完成信号。"); return false; }
+    if (limit || truncated) { *error = i18n::Text(L"Translation exceeded the built-in model limit; partial output was discarded.", L"译文超出内置模型的限制，已丢弃不完整的结果。"); return false; }
     return true;
 }
 

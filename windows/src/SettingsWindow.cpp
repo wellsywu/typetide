@@ -1,4 +1,6 @@
 #include "SettingsWindow.h"
+#include "Localization.h"
+#include "PopupWindow.h"
 #include "App.h"
 #include "BuiltInModel.h"
 #include "LaunchAtLogin.h"
@@ -20,6 +22,8 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <map>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -31,6 +35,7 @@ constexpr UINT kMsgOllamaModels = WM_APP + 100;
 constexpr UINT kMsgUpdateResult = WM_APP + 101;
 constexpr UINT kMsgBackendHealth = WM_APP + 102;
 constexpr UINT kMsgBuiltInProgress = WM_APP + 103;
+constexpr UINT kMsgRefreshLanguage = WM_APP + 104;
 
 struct BuiltInProgress {
     double fraction = 0;
@@ -47,7 +52,7 @@ enum Page : int {
 enum CtrlId : int {
     kTab = 1000,
     // General
-    kEnable, kLogin, kVersionLabel, kCheckUpdate, kFirstRunHint,
+    kEnable, kLogin, kVersionLabel, kCheckUpdate, kFirstRunHint, kUiLanguageLabel, kUiLanguage,
     // Backend
     kBackendBuiltIn, kBuiltInDownload, kBuiltInStatus, kBackendOllama, kBackendOpenAI,
     kOllamaModelLabel, kOllamaModel, kOllamaRefresh, kOllamaHint,
@@ -95,6 +100,7 @@ struct State {
     bool loading = false;                  // 初始化填充时不触发保存
     bool saveWarningShown = false;
     bool backendReady = false;
+    std::optional<translator::HealthCheckResult> backendResult;
     bool shortcutsReady = false;
     bool dark = false;
     bool highContrast = false;
@@ -137,7 +143,7 @@ LRESULT CALLBACK hotkeyWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (flags & HOTKEYF_CONTROL) hotkey.modifiers |= MOD_CONTROL;
         if (flags & HOTKEYF_SHIFT) hotkey.modifiers |= MOD_SHIFT;
         if (flags & HOTKEYF_ALT) hotkey.modifiers |= MOD_ALT;
-        const std::wstring value = hotkey.vk ? hotkey.displayString() : L"None";
+        const std::wstring value = hotkey.vk ? hotkey.displayString() : i18n::Text(L"None", L"无");
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, textColor());
         HFONT oldFont = (HFONT)SelectObject(dc, g.font);
@@ -210,8 +216,8 @@ void updateFirstRunCompletion() {
     }
     if (ctrl(kFirstRunHint)) {
         SetWindowTextW(ctrl(kFirstRunHint), s.hasCompletedFirstLaunch
-            ? L"Setup checks complete. TypeTide is ready."
-            : L"First run: test the backend and verify both shortcuts before relying on TypeTide.");
+            ? i18n::Text(L"Setup checks complete. TypeTide is ready.", L"设置检查完成，TypeTide 已就绪。")
+            : i18n::Text(L"First run: test the backend and verify both shortcuts before relying on TypeTide.", L"首次使用：请先测试后端并验证快捷键。"));
     }
 }
 
@@ -369,7 +375,7 @@ void fillDirectionCombo(HWND combo, TranslationDirection selected) {
     std::wstring native = lang::ShortName(s.nativeLanguage);
     std::wstring foreign = lang::ShortName(s.foreignLanguage);
     std::wstring items[] = {
-        L"Auto · bidirectional",
+        i18n::Text(L"Auto · bidirectional", L"自动 · 双向翻译"),
         native + L" → " + foreign,
         foreign + L" → " + native,
     };
@@ -397,9 +403,9 @@ RewriteStyle comboStyle(HWND combo) {
 
 void fillShortcutActionCombo(HWND combo, ShortcutAction selected) {
     const wchar_t* names[] = {
-        L"Smart translate · popup", L"Translate to native language · popup",
-        L"Translate to foreign language · popup", L"Smart translate · replace",
-        L"Translate to native language · replace", L"Translate to foreign language · replace",
+        i18n::Text(L"Smart translate · popup", L"智能翻译 · 弹窗"), i18n::Text(L"Translate to native language · popup", L"翻译为母语 · 弹窗"),
+        i18n::Text(L"Translate to foreign language · popup", L"翻译为外语 · 弹窗"), i18n::Text(L"Smart translate · replace", L"智能翻译 · 替换"),
+        i18n::Text(L"Translate to native language · replace", L"翻译为母语 · 替换"), i18n::Text(L"Translate to foreign language · replace", L"翻译为外语 · 替换"),
     };
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     for (const auto* name : names) SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)name);
@@ -466,8 +472,8 @@ enum class RowResult { NotMine, Ignored, Changed };
 RowResult handleShortcutRow(int id, int code) {
     Settings& s = Settings::shared();
     auto warnDuplicate = [] {
-        MessageBoxW(g.hwnd, L"Translate, rewrite, explain and read aloud must use different shortcuts.",
-                    L"TypeTide — duplicate shortcut", MB_OK | MB_ICONWARNING);
+        MessageBoxW(g.hwnd, i18n::Text(L"Translate, rewrite, explain and read aloud must use different shortcuts.", L"翻译、改写、解释和朗读必须使用不同的快捷键。"),
+                    i18n::Text(L"TypeTide — duplicate shortcut", L"TypeTide — 快捷键重复"), MB_OK | MB_ICONWARNING);
     };
     for (const auto& row : kShortcutRows) {
         Hotkey& current = s.*row.field;
@@ -524,7 +530,7 @@ void fillVoiceCombo(int comboId, Language language, std::vector<std::wstring>& i
     const std::wstring chosen = it != s.speechVoices.end() ? it->second : L"";
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
     SendMessageW(combo, CB_ADDSTRING, 0,
-                 (LPARAM)(voices.empty() ? L"No voice installed for this language" : L"Automatic"));
+                 (LPARAM)(voices.empty() ? i18n::Text(L"No voice installed for this language", L"未安装此语言的语音") : i18n::Text(L"Automatic", L"自动")));
     ids.assign(1, L"");
     int selected = 0;
     for (const auto& v : voices) {
@@ -554,7 +560,7 @@ void previewVoice(Language language) {
     std::wstring error;
     if (!speech::Service::shared().speak(speech::SampleText(language), language,
                                          speech::Source::Preview, &error))
-        MessageBoxW(g.hwnd, error.c_str(), L"TypeTide — read aloud", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(g.hwnd, error.c_str(), i18n::Text(L"TypeTide — read aloud", L"TypeTide — 朗读"), MB_OK | MB_ICONINFORMATION);
 }
 
 // ---------- 页构建 ----------
@@ -581,20 +587,20 @@ void updateExplainControls() {
     EnableWindow(ctrl(kExplainOaiKey), cloud);
     EnableWindow(ctrl(kExplainOaiModel), cloud);
     SetWindowTextW(ctrl(kExplainFollowHint), s.backend == TranslationBackend::BuiltIn
-        ? L"⚠ The built-in model can only translate — choose Ollama or an API below to explain terms."
-        : L"Uses the translation backend and model.");
+        ? i18n::Text(L"⚠ The built-in model can only translate — choose Ollama or an API below to explain terms.", L"⚠ 内置模型仅支持翻译。解释词语请在下方选择 Ollama 或 API。")
+        : i18n::Text(L"Uses the translation backend and model.", L"使用翻译的后端和模型。"));
 }
 
 void updateBuiltInStatus() {
     if (!g.hwnd || !ctrl(kBuiltInDownload)) return;
     const bool downloading = g.modelDownloadCancel != nullptr;
-    SetWindowTextW(ctrl(kBuiltInDownload), downloading ? L"Cancel download" :
-                   builtin::Installed() ? L"Model ready" : L"Download model · 2.49 GB");
+    SetWindowTextW(ctrl(kBuiltInDownload), downloading ? i18n::Text(L"Cancel download", L"取消下载") :
+                   builtin::Installed() ? i18n::Text(L"Model ready", L"模型已就绪") : i18n::Text(L"Download model · 2.49 GB", L"下载模型 · 2.49 GB"));
     EnableWindow(ctrl(kBuiltInDownload), downloading || !builtin::Installed());
     if (!downloading)
         SetWindowTextW(ctrl(kBuiltInStatus), builtin::Installed()
-            ? L"Ready for private offline translation · Faithful only"
-            : L"One-time download from Hugging Face; selected text stays on this PC.");
+            ? i18n::Text(L"Ready for private offline translation · Faithful only", L"可离线翻译，保护隐私 · 仅支持忠实风格")
+            : i18n::Text(L"One-time download from Hugging Face; selected text stays on this PC.", L"从 Hugging Face 下载一次即可使用，所选文本留在本机。"));
 }
 
 int cloudProviderIndex(const std::string& baseUrl) {
@@ -635,8 +641,8 @@ void updateLangWarn() {
     const Settings& s = Settings::shared();
     SetWindowTextW(ctrl(kLangWarn),
                    s.nativeLanguage == s.foreignLanguage
-                       ? L"⚠ Native and foreign are the same language — translation won't do anything useful."
-                       : L"TypeTide translates between your native and foreign language. Auto direction detects the text and translates the other way.");
+                       ? i18n::Text(L"⚠ Native and foreign are the same language — translation won't do anything useful.", L"⚠ 母语和外语相同，请选择不同语言。")
+                       : i18n::Text(L"TypeTide translates between your native and foreign language. Auto direction detects the text and translates the other way.", L"TypeTide 在母语和外语之间互译，自动方向会检测文本语言。"));
 }
 
 void buildPages() {
@@ -645,8 +651,8 @@ void buildPages() {
     const int x = 222, w = 560;
     int y;
     const wchar_t* pageTitles[] = {
-        L"General", L"Translation backend", L"Explain terms", L"Languages", L"Keyboard shortcuts",
-        L"Behavior", L"Excluded apps", L"Diagnostics", L"About TypeTide"
+        i18n::Text(L"General", L"常规"), i18n::Text(L"Translation backend", L"翻译后端"), i18n::Text(L"Explain terms", L"词语解释"), i18n::Text(L"Languages", L"翻译语言"), i18n::Text(L"Keyboard shortcuts", L"键盘快捷键"),
+        i18n::Text(L"Behavior", L"行为"), i18n::Text(L"Excluded apps", L"排除应用"), i18n::Text(L"Diagnostics", L"诊断"), i18n::Text(L"About TypeTide", L"关于 TypeTide")
     };
     for (int page = 0; page < kPageCount; ++page) {
         HWND title = makeLabel(pageTitles[page], x, 26, w, kPageTitle0 + page);
@@ -659,58 +665,63 @@ void buildPages() {
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"APP STATUS", x, y, w, -1, true),
-        make(L"BUTTON", L"Enable TypeTide", WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 26, 180, 22, kEnable),
-        makeLabel(L"STARTUP", x, y + 62, w, -1, true),
-        make(L"BUTTON", L"Launch at login", WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 88, 180, 22, kLogin),
-        makeLabel(L"UPDATES", x, y + 150, w, -1, true),
-        makeLabel(L"Version " TYPETIDE_VERSION_STRING, x, y + 178, 200, kVersionLabel),
-        make(L"BUTTON", L"Check for updates", WS_TABSTOP | BS_PUSHBUTTON, x, y + 206, 150, 32, kCheckUpdate),
-        makeLabel(L"", x, y + 258, w, kFirstRunHint),
+        makeLabel(i18n::Text(L"APP STATUS", L"应用状态"), x, y, w, -1, true),
+        make(L"BUTTON", i18n::Text(L"Enable TypeTide", L"启用 TypeTide"), WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 26, 180, 22, kEnable),
+        makeLabel(i18n::Text(L"STARTUP", L"启动"), x, y + 62, w, -1, true),
+        make(L"BUTTON", i18n::Text(L"Launch at login", L"登录时启动"), WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 88, 180, 22, kLogin),
+        makeLabel(i18n::Text(L"Interface language:", L"界面语言："), x, y + 139, 145, kUiLanguageLabel),
+        make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 135, 230, 160, kUiLanguage),
+        makeLabel(i18n::Text(L"UPDATES", L"更新"), x, y + 194, w, -1, true),
+        makeLabel((std::wstring(i18n::Text(L"Version ", L"版本 ")) + util::Widen(TYPETIDE_VERSION_STRING)).c_str(), x, y + 222, 200, kVersionLabel),
+        make(L"BUTTON", i18n::Text(L"Check for updates", L"检查更新"), WS_TABSTOP | BS_PUSHBUTTON, x, y + 250, 150, 32, kCheckUpdate),
+        makeLabel(L"", x, y + 302, w, kFirstRunHint),
     };
     g.pages[kPageGeneral].insert(g.pages[kPageGeneral].end(), controls.begin(), controls.end());
     }
     CheckDlgButton(g.hwnd, kEnable, s.enabled ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(g.hwnd, kLogin, launchatlogin::IsEnabled() ? BST_CHECKED : BST_UNCHECKED);
+    for (const wchar_t* label : {L"跟随系统 / System", L"English", L"简体中文"})
+        SendMessageW(ctrl(kUiLanguage), CB_ADDSTRING, 0, (LPARAM)label);
+    SendMessageW(ctrl(kUiLanguage), CB_SETCURSEL,
+                 s.uiLanguage == "en" ? 1 : s.uiLanguage == "zh-CN" ? 2 : 0, 0);
     updateFirstRunCompletion();
 
     // --- Backend ---
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"PROVIDER", x, y, w, -1, true),
-        make(L"BUTTON", L"Built-in (Offline) — TranslateGemma 4B", WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
+        makeLabel(i18n::Text(L"PROVIDER", L"服务提供方"), x, y, w, -1, true),
+        make(L"BUTTON", i18n::Text(L"Built-in (Offline) — TranslateGemma 4B", L"内置（离线）— TranslateGemma 4B"), WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
              x, y + 26, 350, 22, kBackendBuiltIn),
-        make(L"BUTTON", L"Download model · 2.49 GB", WS_TABSTOP | BS_PUSHBUTTON,
+        make(L"BUTTON", i18n::Text(L"Download model · 2.49 GB", L"下载模型 · 2.49 GB"), WS_TABSTOP | BS_PUSHBUTTON,
              x + 20, y + 52, 225, 30, kBuiltInDownload),
-        makeLabel(L"One-time download from Hugging Face; selected text stays on this PC.",
+        makeLabel(i18n::Text(L"One-time download from Hugging Face; selected text stays on this PC.", L"从 Hugging Face 下载一次即可使用，所选文本留在本机。"),
                   x + 20, y + 87, w - 20, kBuiltInStatus),
-        make(L"BUTTON", L"Local (Ollama) — private, offline", WS_TABSTOP | BS_AUTORADIOBUTTON,
+        make(L"BUTTON", i18n::Text(L"Local (Ollama) — private, offline", L"本地（Ollama）— 私密、离线"), WS_TABSTOP | BS_AUTORADIOBUTTON,
              x, y + 120, 300, 22, kBackendOllama),
-        makeLabel(L"Ollama model", x + 20, y + 150, 90, kOllamaModelLabel),
+        makeLabel(i18n::Text(L"Ollama model", L"Ollama 模型"), x + 20, y + 150, 90, kOllamaModelLabel),
         // 可编辑下拉框：列出已装模型，也允许手输
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | WS_VSCROLL, x + 120, y + 146, 250, 240, kOllamaModel),
-        make(L"BUTTON", L"Refresh", WS_TABSTOP | BS_PUSHBUTTON, x + 380, y + 145, 80, 32, kOllamaRefresh),
-        makeLabel(L"Ollama at http://127.0.0.1:11434 — run `ollama serve` and pull a model first.",
+        make(L"BUTTON", i18n::Text(L"Refresh", L"刷新"), WS_TABSTOP | BS_PUSHBUTTON, x + 380, y + 145, 80, 32, kOllamaRefresh),
+        makeLabel(i18n::Text(L"Ollama at http://127.0.0.1:11434 — run `ollama serve` and pull a model first.", L"Ollama 地址：http://127.0.0.1:11434，请先运行 `ollama serve` 并下载模型。"),
                   x + 20, y + 179, w - 20, kOllamaHint),
-        make(L"BUTTON", L"OpenAI-compatible API", WS_TABSTOP | BS_AUTORADIOBUTTON,
+        make(L"BUTTON", i18n::Text(L"OpenAI-compatible API", L"兼容 OpenAI 的 API"), WS_TABSTOP | BS_AUTORADIOBUTTON,
              x, y + 209, 260, 22, kBackendOpenAI),
-        makeLabel(L"Provider", x + 20, y + 238, 90, kOaiProviderLabel),
+        makeLabel(i18n::Text(L"Provider", L"服务商"), x + 20, y + 238, 90, kOaiProviderLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 120, y + 234, 250, 180, kOaiProvider),
-        makeLabel(L"Base URL", x + 20, y + 272, 90, kOaiUrlLabel),
+        makeLabel(i18n::Text(L"Base URL", L"接口地址"), x + 20, y + 272, 90, kOaiUrlLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 268, 400, 30, kOaiUrl),
-        makeLabel(L"API key", x + 20, y + 306, 90, kOaiKeyLabel),
+        makeLabel(i18n::Text(L"API key", L"API 密钥"), x + 20, y + 306, 90, kOaiKeyLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD, x + 120, y + 302, 400, 30, kOaiKey),
-        makeLabel(L"API model", x + 20, y + 340, 90, kOaiModelLabel),
+        makeLabel(i18n::Text(L"API model", L"API 模型"), x + 20, y + 340, 90, kOaiModelLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 336, 280, 30, kOaiModel),
-        makeLabel(L"API key is stored securely in Windows Credential Manager.",
+        makeLabel(i18n::Text(L"API key is stored securely in Windows Credential Manager.", L"API 密钥安全保存在 Windows 凭据管理器中。"),
                   x + 20, y + 371, w - 20, kOaiHint),
-        makeLabel(L"Privacy: triggered selections are sent to the configured cloud endpoint. "
-                  L"Use a local backend or exclude sensitive apps for private text.",
+        makeLabel(i18n::Text(L"Privacy: triggered selections are sent to the configured cloud endpoint. Use a local backend or exclude sensitive apps for private text.", L"隐私：触发翻译时，选中文本会发送至所配置的云端接口。私密文本请使用本地后端或排除敏感应用。"),
                   x + 20, y + 391, w - 20, kPrivacyHint),
-        make(L"BUTTON", L"Test connection", WS_TABSTOP | BS_PUSHBUTTON,
+        make(L"BUTTON", i18n::Text(L"Test connection", L"测试连接"), WS_TABSTOP | BS_PUSHBUTTON,
              x + 20, y + 422, 130, 30, kBackendTest),
-        makeLabel(L"Uses fixed synthetic text, never your clipboard.",
+        makeLabel(i18n::Text(L"Uses fixed synthetic text, never your clipboard.", L"使用固定测试文本，不读取剪贴板。"),
                   x + 165, y + 428, w - 165, kBackendStatus),
     };
     g.pages[kPageBackend].insert(g.pages[kPageBackend].end(), controls.begin(), controls.end());
@@ -723,7 +734,7 @@ void buildPages() {
     SetWindowTextW(ctrl(kOaiModel), util::Widen(s.openAIModel).c_str());
     {
         HWND provider = ctrl(kOaiProvider);
-        const wchar_t* providers[] = {L"OpenAI", L"OpenRouter", L"DeepSeek", L"Custom endpoint"};
+        const wchar_t* providers[] = {L"OpenAI", L"OpenRouter", L"DeepSeek", i18n::Text(L"Custom endpoint", L"自定义接口")};
         for (auto* name : providers) SendMessageW(provider, CB_ADDSTRING, 0, (LPARAM)name);
         SendMessageW(provider, CB_SETCURSEL, cloudProviderIndex(s.openAIBaseURL), 0);
     }
@@ -736,28 +747,26 @@ void buildPages() {
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"EXPLANATION MODEL", x, y, w, -1, true),
-        make(L"BUTTON", L"Same as translation", WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
+        makeLabel(i18n::Text(L"EXPLANATION MODEL", L"解释模型"), x, y, w, -1, true),
+        make(L"BUTTON", i18n::Text(L"Same as translation", L"与翻译相同"), WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
              x, y + 26, 300, 22, kExplainFollow),
         makeLabel(L"", x + 20, y + 50, w - 20, kExplainFollowHint),
-        make(L"BUTTON", L"Local (Ollama)", WS_TABSTOP | BS_AUTORADIOBUTTON, x, y + 92, 300, 22, kExplainOllama),
-        makeLabel(L"Ollama model", x + 20, y + 122, 90, kExplainOllamaModelLabel),
+        make(L"BUTTON", i18n::Text(L"Local (Ollama)", L"本地（Ollama）"), WS_TABSTOP | BS_AUTORADIOBUTTON, x, y + 92, 300, 22, kExplainOllama),
+        makeLabel(i18n::Text(L"Ollama model", L"Ollama 模型"), x + 20, y + 122, 90, kExplainOllamaModelLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 118, 250, 30, kExplainOllamaModel),
-        make(L"BUTTON", L"OpenAI-compatible API", WS_TABSTOP | BS_AUTORADIOBUTTON, x, y + 158, 300, 22, kExplainOpenAI),
-        makeLabel(L"Base URL", x + 20, y + 188, 90, kExplainOaiUrlLabel),
+        make(L"BUTTON", i18n::Text(L"OpenAI-compatible API", L"兼容 OpenAI 的 API"), WS_TABSTOP | BS_AUTORADIOBUTTON, x, y + 158, 300, 22, kExplainOpenAI),
+        makeLabel(i18n::Text(L"Base URL", L"接口地址"), x + 20, y + 188, 90, kExplainOaiUrlLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 184, 400, 30, kExplainOaiUrl),
-        makeLabel(L"API key", x + 20, y + 222, 90, kExplainOaiKeyLabel),
+        makeLabel(i18n::Text(L"API key", L"API 密钥"), x + 20, y + 222, 90, kExplainOaiKeyLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD, x + 120, y + 218, 400, 30, kExplainOaiKey),
-        makeLabel(L"API model", x + 20, y + 256, 90, kExplainOaiModelLabel),
+        makeLabel(i18n::Text(L"API model", L"API 模型"), x + 20, y + 256, 90, kExplainOaiModelLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x + 120, y + 252, 280, 30, kExplainOaiModel),
-        makeLabel(L"Empty fields reuse the translation settings. The translation API key is reused only "
-                  L"when the base URL is the same. Explained text is sent to this endpoint.",
+        makeLabel(i18n::Text(L"Empty fields reuse the translation settings. The translation API key is reused only when the base URL is the same. Explained text is sent to this endpoint.", L"留空时沿用翻译设置，仅在接口地址相同时复用翻译 API 密钥。待解释文本将发送至此接口。"),
                   x + 20, y + 288, w - 20, kExplainOaiHint),
-        makeLabel(L"DETAIL", x, y + 338, w, -1, true),
-        makeLabel(L"Explanation detail:", x, y + 367, 130, kExplainDetailLabel),
+        makeLabel(i18n::Text(L"DETAIL", L"详细程度"), x, y + 338, w, -1, true),
+        makeLabel(i18n::Text(L"Explanation detail:", L"解释详细程度："), x, y + 367, 130, kExplainDetailLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 364, 230, 200, kExplainDetail),
-        makeLabel(L"Concise: definition, meaning in context, one example. "
-                  L"Detailed: adds word origin, related terms and more examples.",
+        makeLabel(i18n::Text(L"Concise: definition, meaning in context, one example. Detailed: adds word origin, related terms and more examples.", L"简洁：定义、上下文含义和一个例子。详细：补充词源、相关词语及更多例子。"),
                   x, y + 400, w, kExplainDetailHint),
     };
     g.pages[kPageExplain].insert(g.pages[kPageExplain].end(), controls.begin(), controls.end());
@@ -768,13 +777,13 @@ void buildPages() {
     SetWindowTextW(ctrl(kExplainOaiUrl), util::Widen(s.explainOpenAIBaseURL).c_str());
     SetWindowTextW(ctrl(kExplainOaiKey), util::Widen(s.explainOpenAIKey).c_str());
     SetWindowTextW(ctrl(kExplainOaiModel), util::Widen(s.explainOpenAIModel).c_str());
-    SendMessageW(ctrl(kExplainOllamaModel), EM_SETCUEBANNER, TRUE, (LPARAM)L"Empty = translation model");
-    SendMessageW(ctrl(kExplainOaiUrl), EM_SETCUEBANNER, TRUE, (LPARAM)L"Empty = translation base URL");
-    SendMessageW(ctrl(kExplainOaiModel), EM_SETCUEBANNER, TRUE, (LPARAM)L"Empty = translation model");
+    SendMessageW(ctrl(kExplainOllamaModel), EM_SETCUEBANNER, TRUE, (LPARAM)i18n::Text(L"Empty = translation model", L"留空则沿用翻译模型"));
+    SendMessageW(ctrl(kExplainOaiUrl), EM_SETCUEBANNER, TRUE, (LPARAM)i18n::Text(L"Empty = translation base URL", L"留空则沿用翻译接口地址"));
+    SendMessageW(ctrl(kExplainOaiModel), EM_SETCUEBANNER, TRUE, (LPARAM)i18n::Text(L"Empty = translation model", L"留空则沿用翻译模型"));
     {
         HWND detail = ctrl(kExplainDetail);
-        SendMessageW(detail, CB_ADDSTRING, 0, (LPARAM)L"Concise");
-        SendMessageW(detail, CB_ADDSTRING, 0, (LPARAM)L"Detailed");
+        SendMessageW(detail, CB_ADDSTRING, 0, (LPARAM)i18n::Text(L"Concise", L"简洁"));
+        SendMessageW(detail, CB_ADDSTRING, 0, (LPARAM)i18n::Text(L"Detailed", L"详细"));
         SendMessageW(detail, CB_SETCURSEL, s.explainDetail == ExplainDetail::Detailed ? 1 : 0, 0);
     }
     updateExplainControls();
@@ -787,13 +796,13 @@ void buildPages() {
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"Native language:", x, y + 3, 120, kNativeLabel),
+        makeLabel(i18n::Text(L"Native language:", L"母语："), x, y + 3, 120, kNativeLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + 140, y, 240, 300, kNative),
-        makeLabel(L"Foreign language:", x, y + 37, 120, kForeignLabel),
+        makeLabel(i18n::Text(L"Foreign language:", L"外语："), x, y + 37, 120, kForeignLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + 140, y + 34, 240, 300, kForeign),
-        makeLabel(L"Read direction:", x, y + 85, 120, kReadDirLabel),
+        makeLabel(i18n::Text(L"Read direction:", L"阅读翻译方向："), x, y + 85, 120, kReadDirLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 140, y + 82, 240, 200, kReadDir),
-        makeLabel(L"Rewrite direction:", x, y + 119, 120, kRewriteDirLabel),
+        makeLabel(i18n::Text(L"Rewrite direction:", L"改写翻译方向："), x, y + 119, 120, kRewriteDirLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 140, y + 116, 240, 200, kRewriteDir),
         makeLabel(L"", x, y + 156, w, kLangWarn),
     };
@@ -811,30 +820,29 @@ void buildPages() {
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"Translate selection (read):", x, y + 4, 180, kHkReadLabel),
+        makeLabel(i18n::Text(L"Translate selection (read):", L"翻译选中文本（阅读）："), x, y + 4, 180, kHkReadLabel),
         make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y, 155, 24, kHkRead),
-        make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 1, 80, 22, kReadWin),
-        make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y, 64, 24, kHkReadClear),
-        makeLabel(L"Rewrite && replace (write):", x, y + 38, 180, kHkRewriteLabel),
+        make(L"BUTTON", i18n::Text(L"Win key", L"Win 键"), WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 1, 80, 22, kReadWin),
+        make(L"BUTTON", i18n::Text(L"Clear", L"清除"), WS_TABSTOP | BS_PUSHBUTTON, x + 455, y, 64, 24, kHkReadClear),
+        makeLabel(i18n::Text(L"Rewrite && replace (write):", L"改写并替换（写作）："), x, y + 38, 180, kHkRewriteLabel),
         make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 34, 155, 24, kHkRewrite),
-        make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 35, 80, 22, kRewriteWin),
-        make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 34, 64, 24, kHkRewriteClear),
-        makeLabel(L"Read selection aloud:", x, y + 72, 180, kHkSpeakLabel),
+        make(L"BUTTON", i18n::Text(L"Win key", L"Win 键"), WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 35, 80, 22, kRewriteWin),
+        make(L"BUTTON", i18n::Text(L"Clear", L"清除"), WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 34, 64, 24, kHkRewriteClear),
+        makeLabel(i18n::Text(L"Read selection aloud:", L"朗读选中文本："), x, y + 72, 180, kHkSpeakLabel),
         make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 68, 155, 24, kHkSpeak),
-        make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 69, 80, 22, kSpeakWin),
-        make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 68, 64, 24, kHkSpeakClear),
-        makeLabel(L"Explain term:", x, y + 106, 180, kHkExplainLabel),
+        make(L"BUTTON", i18n::Text(L"Win key", L"Win 键"), WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 69, 80, 22, kSpeakWin),
+        make(L"BUTTON", i18n::Text(L"Clear", L"清除"), WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 68, 64, 24, kHkSpeakClear),
+        makeLabel(i18n::Text(L"Explain term:", L"解释词语："), x, y + 106, 180, kHkExplainLabel),
         make(HOTKEY_CLASSW, L"", WS_TABSTOP, x + 195, y + 102, 155, 24, kHkExplain),
-        make(L"BUTTON", L"Win key", WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 103, 80, 22, kExplainWin),
-        make(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 102, 64, 24, kHkExplainClear),
-        makeLabel(L"Translate action:", x, y + 144, 180, kReadActionLabel),
+        make(L"BUTTON", i18n::Text(L"Win key", L"Win 键"), WS_TABSTOP | BS_AUTOCHECKBOX, x + 365, y + 103, 80, 22, kExplainWin),
+        make(L"BUTTON", i18n::Text(L"Clear", L"清除"), WS_TABSTOP | BS_PUSHBUTTON, x + 455, y + 102, 64, 24, kHkExplainClear),
+        makeLabel(i18n::Text(L"Translate action:", L"翻译操作："), x, y + 144, 180, kReadActionLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 140, 300, 220, kReadAction),
-        makeLabel(L"Rewrite action:", x, y + 178, 180, kRewriteActionLabel),
+        makeLabel(i18n::Text(L"Rewrite action:", L"改写操作："), x, y + 178, 180, kRewriteActionLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 195, y + 174, 300, 220, kRewriteAction),
-        make(L"BUTTON", L"Restore defaults", WS_TABSTOP | BS_PUSHBUTTON, x, y + 218, 120, 28, kHkRestoreDefaults),
-        make(L"BUTTON", L"Verify shortcuts", WS_TABSTOP | BS_PUSHBUTTON, x + 130, y + 218, 120, 28, kHkVerify),
-        makeLabel(L"Changes apply immediately. Keep at least one shortcut; configured shortcuts must be different. "
-                  L"Press the read-aloud shortcut again to stop.",
+        make(L"BUTTON", i18n::Text(L"Restore defaults", L"恢复默认"), WS_TABSTOP | BS_PUSHBUTTON, x, y + 218, 120, 28, kHkRestoreDefaults),
+        make(L"BUTTON", i18n::Text(L"Verify shortcuts", L"验证快捷键"), WS_TABSTOP | BS_PUSHBUTTON, x + 130, y + 218, 120, 28, kHkVerify),
+        makeLabel(i18n::Text(L"Changes apply immediately. Keep at least one shortcut; configured shortcuts must be different. Press the read-aloud shortcut again to stop.", L"更改立即生效。请至少保留一个快捷键，各快捷键不能重复。再次按下朗读快捷键可停止。"),
                   x, y + 258, w, kHkNote),
     };
     g.pages[kPageShortcuts].insert(g.pages[kPageShortcuts].end(), controls.begin(), controls.end());
@@ -856,34 +864,33 @@ void buildPages() {
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"On text selection:", x, y + 3, 130, kTriggerLabel),
+        makeLabel(i18n::Text(L"On text selection:", L"选中文本时："), x, y + 3, 130, kTriggerLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y, 230, 200, kTrigger),
-        make(L"BUTTON", L"Preview before replacing (rewrite)", WS_TABSTOP | BS_AUTOCHECKBOX,
+        make(L"BUTTON", i18n::Text(L"Preview before replacing (rewrite)", L"替换前预览（改写）"), WS_TABSTOP | BS_AUTOCHECKBOX,
              x, y + 44, w, 22, kPreview),
-        makeLabel(L"Read style:", x, y + 87, 130, kReadStyleLabel),
+        makeLabel(i18n::Text(L"Read style:", L"阅读翻译风格："), x, y + 87, 130, kReadStyleLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 84, 230, 200, kReadStyle),
-        makeLabel(L"Rewrite style:", x, y + 121, 130, kRewriteStyleLabel),
+        makeLabel(i18n::Text(L"Rewrite style:", L"改写风格："), x, y + 121, 130, kRewriteStyleLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 118, 230, 200, kRewriteStyle),
-        makeLabel(L"READ ALOUD", x, y + 170, w, -1, true),
-        makeLabel(L"Speed:", x, y + 199, 130, kSpeechRateLabel),
+        makeLabel(i18n::Text(L"READ ALOUD", L"朗读"), x, y + 170, w, -1, true),
+        makeLabel(i18n::Text(L"Speed:", L"语速："), x, y + 199, 130, kSpeechRateLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 196, 120, 200, kSpeechRate),
-        makeLabel(L"Native voice:", x, y + 233, 130, kNativeVoiceLabel),
+        makeLabel(i18n::Text(L"Native voice:", L"母语音色："), x, y + 233, 130, kNativeVoiceLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + 150, y + 230, 300, 240, kNativeVoice),
-        make(L"BUTTON", L"Preview", WS_TABSTOP | BS_PUSHBUTTON, x + 460, y + 229, 80, 26, kNativeVoicePreview),
-        makeLabel(L"Foreign voice:", x, y + 267, 130, kForeignVoiceLabel),
+        make(L"BUTTON", i18n::Text(L"Preview", L"试听"), WS_TABSTOP | BS_PUSHBUTTON, x + 460, y + 229, 80, 26, kNativeVoicePreview),
+        makeLabel(i18n::Text(L"Foreign voice:", L"外语音色："), x, y + 267, 130, kForeignVoiceLabel),
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + 150, y + 264, 300, 240, kForeignVoice),
-        make(L"BUTTON", L"Preview", WS_TABSTOP | BS_PUSHBUTTON, x + 460, y + 263, 80, 26, kForeignVoicePreview),
-        make(L"BUTTON", L"Read the translation aloud when it finishes", WS_TABSTOP | BS_AUTOCHECKBOX,
+        make(L"BUTTON", i18n::Text(L"Preview", L"试听"), WS_TABSTOP | BS_PUSHBUTTON, x + 460, y + 263, 80, 26, kForeignVoicePreview),
+        make(L"BUTTON", i18n::Text(L"Read the translation aloud when it finishes", L"翻译完成后自动朗读"), WS_TABSTOP | BS_AUTOCHECKBOX,
              x, y + 304, w, 22, kAutoSpeak),
-        makeLabel(L"Uses Windows voices offline — text never leaves this PC. "
-                  L"Add voices in Windows Settings → Time & language → Speech.",
+        makeLabel(i18n::Text(L"Uses Windows voices offline — text never leaves this PC. Add voices in Windows Settings → Time & language → Speech.", L"使用 Windows 离线语音，文本不会离开本机。可在 Windows 设置 → 时间和语言 → 语音中添加语音。"),
                   x, y + 334, w, kSpeechHint),
     };
     g.pages[kPageBehavior].insert(g.pages[kPageBehavior].end(), controls.begin(), controls.end());
     }
     {
         HWND trig = ctrl(kTrigger);
-        const wchar_t* items[] = {L"Off (shortcut only)", L"Show floating icon", L"Auto-translate"};
+        const wchar_t* items[] = {i18n::Text(L"Off (shortcut only)", L"关闭（仅快捷键）"), i18n::Text(L"Show floating icon", L"显示悬浮图标"), i18n::Text(L"Auto-translate", L"自动翻译")};
         for (auto* it : items) SendMessageW(trig, CB_ADDSTRING, 0, (LPARAM)it);
         SendMessageW(trig, CB_SETCURSEL, (int)s.selectionTrigger, 0);
     }
@@ -911,10 +918,10 @@ void buildPages() {
     {
     std::vector<HWND> controls = {
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, x, y, 280, 24, kSkipEdit),
-        make(L"BUTTON", L"Add", WS_TABSTOP | BS_PUSHBUTTON, x + 290, y - 1, 70, 26, kSkipAdd),
+        make(L"BUTTON", i18n::Text(L"Add", L"添加"), WS_TABSTOP | BS_PUSHBUTTON, x + 290, y - 1, 70, 26, kSkipAdd),
         make(L"LISTBOX", L"", WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY, x, y + 34, 360, 240, kSkipList),
-        make(L"BUTTON", L"Remove", WS_TABSTOP | BS_PUSHBUTTON, x + 370, y + 34, 80, 26, kSkipRemove),
-        makeLabel(L"TypeTide stays inactive in these apps (executable name, e.g. notepad.exe or code.exe).",
+        make(L"BUTTON", i18n::Text(L"Remove", L"移除"), WS_TABSTOP | BS_PUSHBUTTON, x + 370, y + 34, 80, 26, kSkipRemove),
+        makeLabel(i18n::Text(L"TypeTide stays inactive in these apps (executable name, e.g. notepad.exe or code.exe).", L"TypeTide 在这些应用中不生效（可执行文件名，例如 notepad.exe 或 code.exe）。"),
                   x, y + 284, w, kSkipHint),
     };
     g.pages[kPageSkipApps].insert(g.pages[kPageSkipApps].end(), controls.begin(), controls.end());
@@ -926,12 +933,12 @@ void buildPages() {
     y = 82;
     {
     std::vector<HWND> controls = {
-        makeLabel(L"Stored only on this PC. Never includes selected text, translations, clipboard contents, app names, URLs, or credentials.",
+        makeLabel(i18n::Text(L"Stored only on this PC. Never includes selected text, translations, clipboard contents, app names, URLs, or credentials.", L"仅保存在本机，不包含选中文本、译文、剪贴板内容、应用名称、网址或凭据。"),
                   x, y, w, kDiagPrivacy),
-        makeLabel(L"Report file:", x, y + 52, 90, -1),
+        makeLabel(i18n::Text(L"Report file:", L"报告文件："), x, y + 52, 90, -1),
         makeLabel(diagnostics::Path().c_str(), x + 90, y + 52, w - 90, kDiagPath),
-        make(L"BUTTON", L"Export report…", WS_TABSTOP | BS_PUSHBUTTON, x, y + 92, 130, 30, kDiagExport),
-        make(L"BUTTON", L"Clear diagnostics", WS_TABSTOP | BS_PUSHBUTTON, x + 142, y + 92, 130, 30, kDiagClear),
+        make(L"BUTTON", i18n::Text(L"Export report…", L"导出报告…"), WS_TABSTOP | BS_PUSHBUTTON, x, y + 92, 130, 30, kDiagExport),
+        make(L"BUTTON", i18n::Text(L"Clear diagnostics", L"清除诊断数据"), WS_TABSTOP | BS_PUSHBUTTON, x + 142, y + 92, 130, 30, kDiagClear),
     };
     g.pages[kPageDiagnostics].insert(g.pages[kPageDiagnostics].end(), controls.begin(), controls.end());
     }
@@ -942,13 +949,11 @@ void buildPages() {
     {
     std::vector<HWND> controls = {
         makeLabel(L"TypeTide " TYPETIDE_VERSION_STRING, x, y, 300, kAboutTitle, true),
-        makeLabel(L"System-wide AI translation && inline rewrite for Windows.\n"
-                  L"Private local models or secure OpenAI-compatible cloud APIs.",
+        makeLabel(i18n::Text(L"System-wide AI translation && inline rewrite for Windows.\nPrivate local models or secure OpenAI-compatible cloud APIs.", L"Windows 全局 AI 翻译与原位改写。\n支持私密本地模型和兼容 OpenAI 的安全云端 API。"),
                   x, y + 28, w, kAboutDesc),
         make(L"SysLink",
-             L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   "
-             L"<a href=\"https://xnu.app/TypeTide/\">Website</a>   ·   "
-             L"<a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>",
+             i18n::Text(L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   <a href=\"https://xnu.app/TypeTide/\">Website</a>   ·   <a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>",
+                        L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   <a href=\"https://xnu.app/TypeTide/\">官方网站</a>   ·   <a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>"),
              WS_TABSTOP, x, y + 84, w, 22, kAboutLinks),
     };
     g.pages[kPageAbout].insert(g.pages[kPageAbout].end(), controls.begin(), controls.end());
@@ -1010,12 +1015,120 @@ void layoutForClientSize(int width, int height) {
 
 // ---------- 变更处理 ----------
 
+void updateBackendResult() {
+    if (!g.backendResult) return;
+    const auto& result = *g.backendResult;
+    std::wstring status = result.message;
+    if (result.ok) {
+        status = i18n::Text(L"Connected and translated successfully.", L"连接成功，翻译测试通过。");
+        status += L"  ";
+        if (result.firstTokenMs >= 0)
+            status += i18n::Text(L"First token ", L"首个词元 ") + std::to_wstring(result.firstTokenMs) + L" ms · ";
+        status += i18n::Text(L"Total ", L"总耗时 ") + std::to_wstring(result.totalMs) + L" ms";
+    }
+    SetWindowTextW(ctrl(kBackendStatus), status.c_str());
+}
+
+void refreshInterfaceLanguage() {
+    // Keep the top-level HWND alive: async workers post owned payloads to it.
+    // Only rebuild page controls, retaining drafts, model choices and geometry.
+    g.loading = true;
+    SendMessageW(g.hwnd, WM_SETREDRAW, FALSE, 0);
+    const int page = (int)SendMessageW(ctrl(kTab), LB_GETCURSEL, 0, 0);
+    const int focusId = GetDlgCtrlID(GetFocus());
+    const int skipSelection = (int)SendMessageW(ctrl(kSkipList), LB_GETCURSEL, 0, 0);
+    const bool checkingUpdate = !IsWindowEnabled(ctrl(kCheckUpdate));
+    const bool checkingBackend = !IsWindowEnabled(ctrl(kBackendTest));
+    std::map<int, std::wstring> drafts;
+    std::vector<RECT> bounds;
+    for (const auto& controls : g.pages) {
+        for (HWND control : controls) {
+            wchar_t cls[32]{};
+            GetClassNameW(control, cls, (int)std::size(cls));
+            const int id = GetDlgCtrlID(control);
+            if (_wcsicmp(cls, L"EDIT") == 0 || id == kOllamaModel)
+                drafts[id] = editText(control);
+            RECT rect{};
+            GetWindowRect(control, &rect);
+            MapWindowPoints(nullptr, g.hwnd, reinterpret_cast<POINT*>(&rect), 2);
+            bounds.push_back(rect);
+        }
+    }
+    std::vector<std::wstring> models;
+    const int count = (int)SendMessageW(ctrl(kOllamaModel), CB_GETCOUNT, 0, 0);
+    for (int i = 0; i < count; ++i) {
+        const int length = (int)SendMessageW(ctrl(kOllamaModel), CB_GETLBTEXTLEN, i, 0);
+        if (length < 0) continue;
+        std::wstring model(length + 1, L'\0');
+        SendMessageW(ctrl(kOllamaModel), CB_GETLBTEXT, i, (LPARAM)model.data());
+        model.resize(length);
+        models.push_back(std::move(model));
+    }
+    const auto downloadStatus = editText(ctrl(kBuiltInStatus));
+    for (const auto& controls : g.pages)
+        for (HWND control : controls) DestroyWindow(control);
+    buildPages();
+    size_t index = 0;
+    for (const auto& controls : g.pages) {
+        for (HWND control : controls) {
+            const auto& r = bounds[index++];
+            SetWindowPos(control, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    for (const auto& model : models)
+        SendMessageW(ctrl(kOllamaModel), CB_ADDSTRING, 0, (LPARAM)model.c_str());
+    for (const auto& [id, text] : drafts) SetWindowTextW(ctrl(id), text.c_str());
+    SendMessageW(ctrl(kSkipList), LB_SETCURSEL, skipSelection, 0);
+    if (checkingUpdate) {
+        EnableWindow(ctrl(kCheckUpdate), FALSE);
+        SetWindowTextW(ctrl(kCheckUpdate), i18n::Text(L"Checking…", L"正在检查…"));
+    }
+    if (checkingBackend) {
+        EnableWindow(ctrl(kBackendTest), FALSE);
+        SetWindowTextW(ctrl(kBackendTest), i18n::Text(L"Testing…", L"正在测试…"));
+        SetWindowTextW(ctrl(kBackendStatus), i18n::Text(L"Connecting and translating synthetic text…", L"正在连接并翻译测试文本…"));
+    } else {
+        updateBackendResult();
+    }
+    if (g.modelDownloadCancel) SetWindowTextW(ctrl(kBuiltInStatus), downloadStatus.c_str());
+    const wchar_t* names[] = {
+        i18n::Text(L"General", L"常规"), i18n::Text(L"Translation", L"翻译"),
+        i18n::Text(L"Explain", L"解释"), i18n::Text(L"Languages", L"翻译语言"),
+        i18n::Text(L"Shortcuts", L"快捷键"), i18n::Text(L"Behavior", L"行为"),
+        i18n::Text(L"Excluded apps", L"排除应用"), i18n::Text(L"Diagnostics", L"诊断"),
+        i18n::Text(L"About", L"关于")
+    };
+    SendMessageW(ctrl(kTab), LB_RESETCONTENT, 0, 0);
+    for (const auto* name : names) SendMessageW(ctrl(kTab), LB_ADDSTRING, 0, (LPARAM)name);
+    SendMessageW(ctrl(kTab), LB_SETCURSEL, page, 0);
+    SetWindowTextW(g.hwnd, i18n::Text(L"TypeTide Settings", L"TypeTide 设置"));
+    showPage(page);
+    applyTheme(g.hwnd);
+    if (HWND focus = ctrl(focusId); focus && IsWindowVisible(focus)) SetFocus(focus);
+    g.loading = false;
+    SendMessageW(g.hwnd, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(g.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    auto& popup = PopupWindow::shared();
+    if (popup.isVisible()) popup.setMode(popup.mode());
+}
+
 void onCommand(int id, int code) {
     if (g.loading) return;
     Settings& s = Settings::shared();
     bool save = true, reapply = false;
 
     switch (id) {
+    case kUiLanguage: {
+        if (code != CBN_SELCHANGE) return;
+        const int selected = (int)SendMessageW(ctrl(kUiLanguage), CB_GETCURSEL, 0, 0);
+        if (selected < 0 || selected > 2) return;
+        s.uiLanguage = selected == 1 ? "en" : selected == 2 ? "zh-CN" : "system";
+        i18n::SetLanguage(s.uiLanguage);
+        // Finish the combo notification before replacing its child HWND.
+        PostMessageW(g.hwnd, kMsgRefreshLanguage, 0, 0);
+        break;
+    }
     case kTab:
         if (code == LBN_SELCHANGE)
             showPage((int)SendMessageW(ctrl(kTab), LB_GETCURSEL, 0, 0));
@@ -1030,7 +1143,7 @@ void onCommand(int id, int code) {
         break;
     case kCheckUpdate:
         EnableWindow(ctrl(kCheckUpdate), FALSE);
-        SetWindowTextW(ctrl(kCheckUpdate), L"Checking…");
+        SetWindowTextW(ctrl(kCheckUpdate), i18n::Text(L"Checking…", L"正在检查…"));
         updatechecker::CheckNowInteractive(g.hwnd, kMsgUpdateResult);
         save = false;
         break;
@@ -1060,7 +1173,7 @@ void onCommand(int id, int code) {
                 bool ok = builtin::Download(*cancel, [&](double fraction, const std::wstring& status) {
                     send(fraction, status, false);
                 }, &error);
-                send(ok ? 1.0 : 0.0, ok ? L"Model ready for offline translation" : error, true);
+                send(ok ? 1.0 : 0.0, ok ? i18n::Text(L"Model ready for offline translation", L"模型已就绪，可离线翻译") : error, true);
             }).detach();
         }
         save = false;
@@ -1129,8 +1242,8 @@ void onCommand(int id, int code) {
         break;
     case kBackendTest:
         EnableWindow(ctrl(kBackendTest), FALSE);
-        SetWindowTextW(ctrl(kBackendTest), L"Testing…");
-        SetWindowTextW(ctrl(kBackendStatus), L"Connecting and translating synthetic text…");
+        SetWindowTextW(ctrl(kBackendTest), i18n::Text(L"Testing…", L"正在测试…"));
+        SetWindowTextW(ctrl(kBackendStatus), i18n::Text(L"Connecting and translating synthetic text…", L"正在连接并翻译测试文本…"));
         {
         HWND target = g.hwnd;
         translator::CheckHealthAsync([target](translator::HealthCheckResult result) {
@@ -1199,12 +1312,12 @@ void onCommand(int id, int code) {
         g.shortcutsReady = App::shared().shortcutsRegistered();
         updateFirstRunCompletion();
         MessageBoxW(g.hwnd,
-                    g.shortcutsReady ? L"Every configured shortcut is registered and ready."
+                    g.shortcutsReady ? i18n::Text(L"Every configured shortcut is registered and ready.", L"所有已配置的快捷键均已注册，可以使用。")
                                      : (!s.readShortcut.isConfigured() && !s.rewriteShortcut.isConfigured() &&
                                         !s.speakShortcut.isConfigured() && !s.explainShortcut.isConfigured()
-                                        ? L"Set at least one shortcut so TypeTide can be triggered from the keyboard."
-                                        : L"One or more shortcuts are unavailable. Choose a different combination."),
-                    L"TypeTide — shortcut verification",
+                                        ? i18n::Text(L"Set at least one shortcut so TypeTide can be triggered from the keyboard.", L"请至少设置一个快捷键，以便通过键盘触发 TypeTide。")
+                                        : i18n::Text(L"One or more shortcuts are unavailable. Choose a different combination.", L"部分快捷键不可用，请选择其他组合。")),
+                    i18n::Text(L"TypeTide — shortcut verification", L"TypeTide — 快捷键验证"),
                     MB_OK | (g.shortcutsReady ? MB_ICONINFORMATION : MB_ICONWARNING));
         save = false;
         break;
@@ -1274,22 +1387,22 @@ void onCommand(int id, int code) {
         wchar_t path[MAX_PATH] = L"TypeTide-Diagnostics.json";
         OPENFILENAMEW dialog{sizeof(dialog)};
         dialog.hwndOwner = g.hwnd;
-        dialog.lpstrFilter = L"JSON report\0*.json\0All files\0*.*\0";
+        dialog.lpstrFilter = i18n::Text(L"JSON report\0*.json\0All files\0*.*\0", L"JSON 报告\0*.json\0所有文件\0*.*\0");
         dialog.lpstrFile = path;
         dialog.nMaxFile = MAX_PATH;
         dialog.lpstrDefExt = L"json";
         dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
         if (GetSaveFileNameW(&dialog)) {
             if (!CopyFileW(diagnostics::Path().c_str(), path, FALSE))
-                MessageBoxW(g.hwnd, L"No diagnostics have been recorded yet.",
-                            L"TypeTide — export", MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(g.hwnd, i18n::Text(L"No diagnostics have been recorded yet.", L"尚未记录诊断数据。"),
+                            i18n::Text(L"TypeTide — export", L"TypeTide — 导出"), MB_OK | MB_ICONINFORMATION);
         }
         save = false;
         break;
     }
     case kDiagClear:
         diagnostics::Clear();
-        MessageBoxW(g.hwnd, L"Local diagnostics were cleared.", L"TypeTide — diagnostics",
+        MessageBoxW(g.hwnd, i18n::Text(L"Local diagnostics were cleared.", L"本地诊断数据已清除。"), i18n::Text(L"TypeTide — diagnostics", L"TypeTide — 诊断"),
                     MB_OK | MB_ICONINFORMATION);
         save = false;
         break;
@@ -1308,9 +1421,8 @@ void onCommand(int id, int code) {
         } else if (!g.saveWarningShown) {
             g.saveWarningShown = true;
             MessageBoxW(g.hwnd,
-                        L"TypeTide couldn't save your settings. Your existing settings file was "
-                        L"left unchanged.\n\nCheck that the settings folder is writable, then try again.",
-                        L"TypeTide — settings not saved", MB_OK | MB_ICONWARNING);
+                        i18n::Text(L"TypeTide couldn't save your settings. Your existing settings file was left unchanged.\n\nCheck that the settings folder is writable, then try again.", L"TypeTide 无法保存设置，原设置文件未更改。\n\n请确认设置文件夹可写后重试。"),
+                        i18n::Text(L"TypeTide — settings not saved", L"TypeTide — 设置未保存"), MB_OK | MB_ICONWARNING);
         }
     }
     if (reapply) applyToApp();
@@ -1330,6 +1442,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
         onCommand(LOWORD(wp), HIWORD(wp));
         return 0;
+    case kMsgRefreshLanguage:
+        refreshInterfaceLanguage();
+        return 0;
     case kMsgOllamaModels: {
         auto* models = (std::vector<std::wstring>*)lp;
         ollamamodels::ApplyResolvedModels(*models);
@@ -1347,9 +1462,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ? (uint64_t)memoryKb * 1024 : 16ULL * 1024 * 1024 * 1024;
         const std::wstring recommended = ollamamodels::RecommendedForMemory(*models, memoryBytes, &cap);
         if (!recommended.empty()) {
-            std::wstring hint = L"Recommended for this PC: " + recommended +
-                L" (comfortable target up to about " + std::to_wstring((int)cap) +
-                L"B). Ollama runs locally.";
+            std::wstring hint = i18n::Text(L"Recommended for this PC: ", L"本机推荐：") + recommended +
+                i18n::Text(L" (comfortable target up to about ", L"（建议参数量不超过约 ") + std::to_wstring((int)cap) +
+                i18n::Text(L"B). Ollama runs locally.", L"B）。Ollama 在本地运行。");
             SetWindowTextW(ctrl(kOllamaHint), hint.c_str());
         }
         ollamamodels::PreloadAsync();
@@ -1358,32 +1473,26 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case kMsgUpdateResult:
         EnableWindow(ctrl(kCheckUpdate), TRUE);
-        SetWindowTextW(ctrl(kCheckUpdate), L"Check for updates");
+        SetWindowTextW(ctrl(kCheckUpdate), i18n::Text(L"Check for updates", L"检查更新"));
         if (wp == 1) {
-            if (MessageBoxW(hwnd, L"A new TypeTide version is available. Open the download page?",
-                            L"TypeTide update", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            if (MessageBoxW(hwnd, i18n::Text(L"A new TypeTide version is available. Open the download page?", L"发现 TypeTide 新版本，是否打开下载页面？"),
+                            i18n::Text(L"TypeTide update", L"TypeTide 更新"), MB_YESNO | MB_ICONINFORMATION) == IDYES)
                 updatechecker::OpenReleasesPage();
         } else if (wp == 0) {
-            MessageBoxW(hwnd, L"You're using the latest version.", L"TypeTide update",
+            MessageBoxW(hwnd, i18n::Text(L"You're using the latest version.", L"当前已是最新版本。"), i18n::Text(L"TypeTide update", L"TypeTide 更新"),
                         MB_OK | MB_ICONINFORMATION);
         } else {
             MessageBoxW(hwnd,
-                        L"TypeTide couldn't check for updates. Check your internet connection and try again.",
-                        L"TypeTide update", MB_OK | MB_ICONWARNING);
+                        i18n::Text(L"TypeTide couldn't check for updates. Check your internet connection and try again.", L"无法检查 TypeTide 更新，请检查网络连接后重试。"),
+                        i18n::Text(L"TypeTide update", L"TypeTide 更新"), MB_OK | MB_ICONWARNING);
         }
         return 0;
     case kMsgBackendHealth: {
         auto* result = (translator::HealthCheckResult*)lp;
         EnableWindow(ctrl(kBackendTest), TRUE);
-        SetWindowTextW(ctrl(kBackendTest), L"Test connection");
-        std::wstring status = result->message;
-        if (result->ok) {
-            status += L"  ";
-            if (result->firstTokenMs >= 0)
-                status += L"First token " + std::to_wstring(result->firstTokenMs) + L" ms · ";
-            status += L"Total " + std::to_wstring(result->totalMs) + L" ms";
-        }
-        SetWindowTextW(ctrl(kBackendStatus), status.c_str());
+        SetWindowTextW(ctrl(kBackendTest), i18n::Text(L"Test connection", L"测试连接"));
+        g.backendResult = *result;
+        updateBackendResult();
         g.backendReady = result->ok;
         updateFirstRunCompletion();
         delete result;
@@ -1478,6 +1587,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g.dark = systemUsesDarkMode();
         g.highContrast = ui::highContrastEnabled();
         applyTheme(hwnd);
+        if (Settings::shared().uiLanguage == "system") {
+            const auto previous = i18n::activeLanguage.load(std::memory_order_relaxed);
+            i18n::SetLanguage("system");
+            if (previous != i18n::activeLanguage.load(std::memory_order_relaxed))
+                PostMessageW(hwnd, kMsgRefreshLanguage, 0, 0);
+        }
         return 0;
     case WM_CLOSE:
         DestroyWindow(hwnd);
@@ -1532,7 +1647,7 @@ void open(HWND appWindow) {
     RECT wr{0, 0, w, h};
     AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
 
-    g.hwnd = CreateWindowExW(0, kClassName, L"TypeTide Settings",
+    g.hwnd = CreateWindowExW(0, kClassName, i18n::Text(L"TypeTide Settings", L"TypeTide 设置"),
                              WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                              CW_USEDEFAULT, CW_USEDEFAULT,
                              wr.right - wr.left, wr.bottom - wr.top,
@@ -1573,8 +1688,8 @@ void open(HWND appWindow) {
     SendMessageW(tab, WM_SETFONT, (WPARAM)g.font, TRUE);
     SendMessageW(tab, LB_SETITEMHEIGHT, 0, px(42));
     g.tabImages = createTabImages();
-    const wchar_t* names[] = {L"General", L"Translation", L"Explain", L"Languages", L"Shortcuts",
-                              L"Behavior", L"Excluded apps", L"Diagnostics", L"About"};
+    const wchar_t* names[] = {i18n::Text(L"General", L"常规"), i18n::Text(L"Translation", L"翻译"), i18n::Text(L"Explain", L"解释"), i18n::Text(L"Languages", L"翻译语言"), i18n::Text(L"Shortcuts", L"快捷键"),
+                              i18n::Text(L"Behavior", L"行为"), i18n::Text(L"Excluded apps", L"排除应用"), i18n::Text(L"Diagnostics", L"诊断"), i18n::Text(L"About", L"关于")};
     for (int i = 0; i < kPageCount; ++i) {
         SendMessageW(tab, LB_ADDSTRING, 0, (LPARAM)names[i]);
     }

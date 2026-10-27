@@ -113,6 +113,8 @@ private:
     POINT dragStartCursor_{};
     POINT dragStartWindow_{};
     bool inDragArea(POINT pt) const;
+    void moveDrag(POINT screenPoint);
+    void endDrag();
 
     RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{}, rcSwitch_{};
     HFONT fontHeader_ = nullptr, fontBody_ = nullptr, fontSmall_ = nullptr;

@@ -1,4 +1,5 @@
 #include "OllamaModels.h"
+#include "Localization.h"
 #include "Http.h"
 #include "Json.h"
 #include "Settings.h"
@@ -36,14 +37,14 @@ std::vector<std::wstring> ListInstalled(const std::string& host, int port, std::
     http::Result r = http::Get(url);
     if (!r.ok) {
         if (error)
-            *error = r.status == 0 ? L"Can't reach Ollama — is `ollama serve` running?"
+            *error = r.status == 0 ? i18n::Text(L"Can't reach Ollama — is `ollama serve` running?", L"无法连接 Ollama，请确认已运行 `ollama serve`。")
                                    : util::Widen(r.error);
         return {};
     }
     bool ok = false;
     json::Value v = json::Parse(r.body, &ok);
     if (!ok) {
-        if (error) *error = L"Unexpected response from Ollama";
+        if (error) *error = i18n::Text(L"Unexpected response from Ollama", L"Ollama 返回了无效响应");
         return {};
     }
     std::vector<std::wstring> models;

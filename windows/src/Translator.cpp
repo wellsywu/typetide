@@ -1,4 +1,5 @@
 #include "Translator.h"
+#include "Localization.h"
 #include "BuiltInModel.h"
 #include "Http.h"
 #include "Json.h"
@@ -222,7 +223,7 @@ StreamOutcome runOllama(const TranslationRequest& req, const ModelProfile& s, ui
     }
     if (!r.ok) {
         out.error = r.status == 0 && !cancel.load()
-                        ? L"Can't reach Ollama — is `ollama serve` running?"
+                        ? i18n::Text(L"Can't reach Ollama — is `ollama serve` running?", L"无法连接 Ollama，请确认已运行 `ollama serve`。")
                         : util::Widen(r.error);
         return out;
     }
@@ -238,11 +239,11 @@ StreamOutcome runOpenAI(const TranslationRequest& req, const ModelProfile& s, ui
     std::string base = s.openAIBaseURL;
     while (!base.empty() && base.back() == '/') base.pop_back();
     if (base.empty()) {
-        out.error = L"Missing cloud API base URL";
+        out.error = i18n::Text(L"Missing cloud API base URL", L"尚未填写云端 API 基础地址");
         return out;
     }
     if (s.model.empty()) {
-        out.error = L"Missing cloud model name";
+        out.error = i18n::Text(L"Missing cloud model name", L"尚未填写云端模型名称");
         return out;
     }
     const bool localEndpoint = base.rfind("http://127.0.0.1", 0) == 0 ||
@@ -250,11 +251,11 @@ StreamOutcome runOpenAI(const TranslationRequest& req, const ModelProfile& s, ui
                                base.rfind("http://[::1]", 0) == 0;
     const bool secureEndpoint = base.rfind("https://", 0) == 0;
     if (s.openAIKey.empty() && !localEndpoint) {
-        out.error = L"Missing cloud API key";
+        out.error = i18n::Text(L"Missing cloud API key", L"尚未填写云端 API 密钥");
         return out;
     }
     if (!s.openAIKey.empty() && !secureEndpoint && !localEndpoint) {
-        out.error = L"Refusing to send an API key over an insecure HTTP connection";
+        out.error = i18n::Text(L"Refusing to send an API key over an insecure HTTP connection", L"不能通过不安全的 HTTP 连接发送 API 密钥");
         return out;
     }
 
@@ -397,8 +398,8 @@ std::optional<ModelProfile> ResolveExplainProfile(const Settings& s, std::wstrin
     case ExplainBackend::Follow:
         // 内置 TranslateGemma 只会翻译，不能拿来解释
         if (s.backend == TranslationBackend::BuiltIn) {
-            if (error) *error = L"The built-in model can only translate. Choose Ollama or an "
-                                L"OpenAI-compatible API in Explain settings.";
+            if (error) *error = i18n::Text(L"The built-in model can only translate. Choose Ollama or an "
+                                L"OpenAI-compatible API in Explain settings.", L"内置模型仅支持翻译。请在解释设置中选择 Ollama 或兼容 OpenAI 的 API。");
             return std::nullopt;
         }
         return TranslationProfile(s);
@@ -514,7 +515,7 @@ uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone) {
                                 firstMs, totalMs, (int)req.text.size());
         } else {
             const bool emptyResponse = out.ok && cleaned.empty();
-            const std::wstring error = emptyResponse ? L"Empty translation" : out.error;
+            const std::wstring error = emptyResponse ? i18n::Text(L"Empty translation", L"译文为空") : out.error;
             onDone(id, false, error);
             diagnostics::Record(eventName, "failure", backend, {},
                                 emptyResponse ? "emptyResponse" : "provider",
@@ -561,7 +562,7 @@ std::optional<std::wstring> TranslateFully(const TranslationRequest& req, std::w
 
     std::wstring cleaned = util::Trim(full);
     if (!ok || cleaned.empty()) {
-        if (error) *error = ok ? L"Empty translation" : err;
+        if (error) *error = ok ? i18n::Text(L"Empty translation", L"译文为空") : err;
         return std::nullopt;
     }
     return cleaned;
@@ -592,8 +593,8 @@ void CheckHealthAsync(std::function<void(HealthCheckResult)> completion) {
             std::lock_guard lock(state->mutex);
             HealthCheckResult result;
             result.ok = success && !util::Trim(state->full).empty();
-            result.message = result.ok ? L"Connected and translated successfully."
-                                       : (message.empty() ? L"No translation returned." : message);
+            result.message = result.ok ? i18n::Text(L"Connected and translated successfully.", L"连接成功，翻译测试通过。")
+                                       : (message.empty() ? i18n::Text(L"No translation returned.", L"未返回译文。") : message);
             result.firstTokenMs = state->first
                 ? (int)std::chrono::duration_cast<std::chrono::milliseconds>(*state->first - start).count()
                 : -1;

@@ -1,4 +1,5 @@
 #include "TrayIcon.h"
+#include "Localization.h"
 #include "Settings.h"
 #include "resource.h"
 
@@ -15,13 +16,13 @@ enum MenuId : UINT {
 
 const wchar_t* actionName(ShortcutAction action) {
     switch (action) {
-    case ShortcutAction::NativePopup: return L"To native · popup";
-    case ShortcutAction::ForeignPopup: return L"To foreign · popup";
-    case ShortcutAction::SmartReplace: return L"Smart translate · replace";
-    case ShortcutAction::NativeReplace: return L"To native · replace";
-    case ShortcutAction::ForeignReplace: return L"To foreign · replace";
+    case ShortcutAction::NativePopup: return i18n::Text(L"To native · popup", L"译为母语 · 弹窗");
+    case ShortcutAction::ForeignPopup: return i18n::Text(L"To foreign · popup", L"译为外语 · 弹窗");
+    case ShortcutAction::SmartReplace: return i18n::Text(L"Smart translate · replace", L"智能翻译 · 替换");
+    case ShortcutAction::NativeReplace: return i18n::Text(L"To native · replace", L"译为母语 · 替换");
+    case ShortcutAction::ForeignReplace: return i18n::Text(L"To foreign · replace", L"译为外语 · 替换");
     case ShortcutAction::SmartPopup:
-    default: return L"Smart translate · popup";
+    default: return i18n::Text(L"Smart translate · popup", L"智能翻译 · 弹窗");
     }
 }
 }
@@ -55,24 +56,25 @@ void TrayIcon::showMenu(HWND owner) {
     HMENU menu = CreatePopupMenu();
 
     if (updateAvailable_) {
-        AppendMenuW(menu, MF_STRING, kMenuUpdate, L"⬇ New update available");
+        AppendMenuW(menu, MF_STRING, kMenuUpdate, i18n::Text(L"⬇ New update available", L"⬇ 有可用更新"));
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
 
     AppendMenuW(menu, MF_STRING | (s.enabled ? MF_CHECKED : 0), kMenuToggle,
-                s.enabled ? L"TypeTide is On" : L"TypeTide is Off");
+                s.enabled ? i18n::Text(L"TypeTide is On", L"TypeTide 已启用")
+                          : i18n::Text(L"TypeTide is Off", L"TypeTide 已停用"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     std::wstring readHint = std::wstring(actionName(s.readShortcutAction)) + L":  " + s.readShortcut.displayString();
     std::wstring rewriteHint = std::wstring(actionName(s.rewriteShortcutAction)) + L":  " + s.rewriteShortcut.displayString();
     AppendMenuW(menu, MF_STRING | MF_GRAYED, kMenuReadHint, readHint.c_str());
     AppendMenuW(menu, MF_STRING | MF_GRAYED, kMenuRewriteHint, rewriteHint.c_str());
-    std::wstring speakHint = L"Read selection aloud:  " + s.speakShortcut.displayString();
+    std::wstring speakHint = i18n::Text(L"Read selection aloud:  ", L"朗读选中文字：  ") + s.speakShortcut.displayString();
     AppendMenuW(menu, MF_STRING | MF_GRAYED, kMenuSpeakHint, speakHint.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    AppendMenuW(menu, MF_STRING, kMenuSettings, L"Settings…");
-    AppendMenuW(menu, MF_STRING, kMenuQuit, L"Quit TypeTide");
+    AppendMenuW(menu, MF_STRING, kMenuSettings, i18n::Text(L"Settings…", L"设置…"));
+    AppendMenuW(menu, MF_STRING, kMenuQuit, i18n::Text(L"Quit TypeTide", L"退出 TypeTide"));
 
     POINT pt{};
     GetCursorPos(&pt);
