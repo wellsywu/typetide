@@ -64,7 +64,8 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 - `src/PopupWindow.*` — streaming translation popup (Listen / Copy / Replace, Esc / click-outside dismiss).
 - `src/Speech.*` / `src/SapiSpeech.cpp` — read aloud: `speech::Service` → `speech::Provider`; SAPI 5 (Desktop + OneCore voices), async with `WM_APP_TTS_EVENT` notifications, `SPF_IS_NOT_XML` always. `TypeTide.exe --selftest-speech` speaks a real sample.
 - `src/SelectionIcon.*` / `src/SelectionMonitor.*` — floating icon & auto-translate triggers (WH_MOUSE_LL).
-- `src/SettingsWindow.*` — native settings dialog (tabs: General, Backend, Language, Shortcuts, Behavior, About).
+- `src/SettingsWindow.*` — native settings dialog (tabs: General, Backend, Explain, Language, Shortcuts, Behavior, About); General → Interface language switches the UI live.
+- `src/Localization.h` — UI language (`system` / `en` / `zh-CN`, saved as `uiLanguage`, independent of translation languages); `i18n::Text(english, chinese)` literal pairs with English fallback, atomic snapshot safe for workers.
 - `src/Settings.*` — JSON settings at `%APPDATA%\TypeTide\settings.json`.
 - `src/TrayIcon.*`, `src/Hotkeys.*`, `src/LaunchAtLogin.*` (HKCU Run key), `src/UpdateChecker.*`.
 

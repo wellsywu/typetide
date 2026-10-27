@@ -76,6 +76,8 @@ No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaul
 
 ## 🌍 Languages
 
+On Windows, **Settings → General → Interface language** lets you choose **English**, **简体中文**, or **Follow system**. The default follows the Windows UI language (Chinese uses Simplified Chinese; other languages use English). This preference is saved separately from your translation language pair.
+
 Detection and translation use the same 10-language set on macOS and Windows: **English (`en`), 中文 (`zh`), हिन्दी (`hi`), Español (`es`), Français (`fr`), العربية (`ar`), বাংলা (`bn`), Русский (`ru`), Português (`pt`), and Bahasa Indonesia (`id`)**.
 
 Pick your native and foreign language in **Settings → Language**. Each Read/Write shortcut (`⌥D / ⌥R` on macOS, `Alt+D / Alt+R` on Windows) has its own direction: **auto** detects the selected text's language and translates the other way, or pin a **fixed** direction for mixed-language text.
