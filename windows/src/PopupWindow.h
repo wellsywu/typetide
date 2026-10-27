@@ -14,6 +14,8 @@ enum class PopupMode { Translation, Explanation };
 class PopupWindow {
 public:
     static PopupWindow& shared();
+    /// 译文增量合并重排的定时器（自检直接发 WM_TIMER 触发）
+    static constexpr UINT_PTR kLayoutTimerId = 3;
 
     /// 在锚点（屏幕像素矩形)附近显示弹窗并进入 loading 态。
     /// showReplace 控制是否显示 Replace 按钮。
@@ -77,7 +79,14 @@ private:
 
     HWND hwnd_ = nullptr;
     RECT anchor_{};
-    bool placedAbove_ = false;
+    // 打开时一次性定好的左上角与可用高度；此后顶边不动，只向下长
+    bool framed_ = false;
+    POINT frameOrigin_{};
+    int frameMaxHeight_ = 0;
+    int streamHeight_ = 0;      // 流式期间高度只增不减
+    bool followTail_ = true;    // 超出限高后跟随最新输出；用户上滚则停止
+    bool layoutPending_ = false;  // 译文增量合并重排
+    void flushLayout();
     bool showReplace_ = false;
     PopupMode mode_ = PopupMode::Translation;
     bool dark_ = false;

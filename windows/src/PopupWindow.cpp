@@ -16,6 +16,9 @@ namespace {
 constexpr wchar_t kClassName[] = L"TypeTidePopup";
 constexpr UINT_PTR kCopiedTimer = 1;
 constexpr UINT_PTR kTideTimer = 2;
+constexpr UINT_PTR kLayoutTimer = PopupWindow::kLayoutTimerId;
+constexpr UINT kLayoutDelayMs = 50;
+constexpr int kBodyMaxHeight = 320;  // 正文限高（逻辑像素），超出在弹窗内滚动
 constexpr UINT kDragMouse = WM_APP + 101;
 
 bool systemPrefersDark() {
@@ -61,6 +64,10 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &clientAnimations, 0);
     animationsEnabled_ = clientAnimations == TRUE;
     scrollY_ = 0;
+    followTail_ = true;
+    framed_ = false;
+    streamHeight_ = 0;
+    layoutPending_ = false;
     target_ = target;
     anchor_ = anchor;
     showReplace_ = showReplace;
@@ -97,7 +104,6 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     BOOL darkAttr = dark_;
     DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkAttr, sizeof(darkAttr));
 
-    placedAbove_ = false;
     layoutAndResize();
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     // Match macOS: full motion gets the particle tide; reduced-motion mode
@@ -122,14 +128,25 @@ void PopupWindow::appendDelta(const std::wstring& delta) {
     translation_ += delta;
     loading_ = false;
     tidePhase_ = TidePhase::Flowing;
-    layoutAndResize();
-    InvalidateRect(hwnd_, nullptr, TRUE);
+    // 逐 token 重排会让窗口不停抖动：合并到定时器里统一处理
+    if (!layoutPending_) {
+        layoutPending_ = true;
+        SetTimer(hwnd_, kLayoutTimer, kLayoutDelayMs, nullptr);
+    }
+}
+
+void PopupWindow::flushLayout() {
+    if (!layoutPending_) return;
+    layoutPending_ = false;
+    if (hwnd_) KillTimer(hwnd_, kLayoutTimer);
 }
 
 void PopupWindow::finishTranslation() {
     if (!hwnd_ || translation_.empty()) return;
     loading_ = false;
     finished_ = true;
+    flushLayout();
+    streamHeight_ = 0;  // 完成后按实际内容收一次（顶边不动）
     layoutAndResize();  // Listen 按钮此时出现
     if (animationsEnabled_) {
         tidePhase_ = TidePhase::Settling;
@@ -148,6 +165,8 @@ void PopupWindow::setError(const std::wstring& error) {
     loading_ = false;
     tidePhase_ = TidePhase::Failed;
     KillTimer(hwnd_, kTideTimer);
+    flushLayout();
+    streamHeight_ = 0;
     layoutAndResize();
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
@@ -166,6 +185,9 @@ void PopupWindow::resetForRetranslate() {
     finished_ = false;
     tidePhase_ = TidePhase::Waiting;
     tideTick_ = settleTicks_ = 0;
+    scrollY_ = 0;
+    followTail_ = true;
+    flushLayout();
     SetTimer(hwnd_, kTideTimer, animationsEnabled_ ? 33 : 160, nullptr);
     layoutAndResize();
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -231,9 +253,10 @@ void PopupWindow::layoutAndResize() {
     const int padX = px(ui::spacing::Large);
     width_ = std::clamp(workWidth / 3, px(ui::control::PopupMinWidth),
                         px(ui::control::PopupMaxWidth));
-    // 按钮行（Explain + Listen + Copy + Replace）在最窄弹窗里也要放得下
-    const int buttonRowW = padX * 2 + px(70) + (replaceVisible() ? px(84 + 10) : 0) +
-                           (showListen() ? px(84 + 10) : 0) + (showSwitch() ? px(96 + 10) : 0);
+    // 按钮行（Explain + Listen + Copy + Replace）在最窄弹窗里也要放得下；
+    // 按可能出现的全部按钮预留，按钮出现时宽度不再变化
+    const int buttonRowW = padX * 2 + px(70) + (showReplace_ ? px(84 + 10) : 0) +
+                           px(84 + 10) + px(96 + 10);
     width_ = std::max(width_, buttonRowW);
     const int width = width_;
     const int headerH = px(36);
@@ -258,27 +281,58 @@ void PopupWindow::layoutAndResize() {
     SelectObject(dc, old);
     ReleaseDC(hwnd_, dc);
     textHeight_ = rc.bottom > px(20) ? rc.bottom : px(20);
-    int textH = textHeight_;
-
-    // 高度钳制：正文最多占所在显示器工作区的 60%，超出部分画省略号
-    // （Copy 复制的仍是完整译文）
-    {
-        HMONITOR monClamp = MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO miClamp{sizeof(miClamp)};
-        GetMonitorInfoW(monClamp, &miClamp);
-        int maxTextH = (miClamp.rcWork.bottom - miClamp.rcWork.top) * 6 / 10;
-        if (textH > maxTextH) textH = maxTextH;
-    }
-    viewportHeight_ = textH;
-    scrollY_ = std::clamp(scrollY_, 0, std::max(0, textHeight_ - viewportHeight_));
 
     bool hasButtons = (!translation_.empty() && error_.empty()) ||
                       (!error_.empty() && static_cast<bool>(onRetry));
     const int btnH = px(32);
     const int btnGap = px(ui::spacing::Medium);
 
-    int height = headerH + 1 + padY + textH + (noticeHeight_ ? btnGap + noticeHeight_ : 0) +
-                 (hasButtons ? btnGap + btnH : 0) + padY;
+    // 按钮行始终预留，完成时按钮出现不再改变高度
+    const int chrome = headerH + 1 + padY + (noticeHeight_ ? btnGap + noticeHeight_ : 0) +
+                       btnGap + btnH + padY;
+    const int minHeight = chrome + px(20);
+    const int desired = chrome + std::min(textHeight_, px(kBodyMaxHeight));
+
+    // 定位：打开时一次性决定左上角（之后顶边不动，只向下长）；拖动过则以当前位置为准
+    const int gap = px(8);
+    if (!framed_ && !userMoved_) {
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST), &mi);
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        anchor_ = popupplacement::EffectiveAnchor(anchor_, cursor, mi.rcWork, px(20));
+        const popupplacement::Frame f =
+            popupplacement::ChooseFrame(anchor_, width, desired, minHeight, mi.rcWork, gap);
+        frameOrigin_ = {f.x, f.y};
+        frameMaxHeight_ = f.maxHeight;
+        framed_ = true;
+    }
+    int x = frameOrigin_.x, y = frameOrigin_.y, limit = frameMaxHeight_;
+    MONITORINFO movedInfo{sizeof(movedInfo)};
+    if (userMoved_) {
+        RECT wr{};
+        GetWindowRect(hwnd_, &wr);
+        GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &movedInfo);
+        x = wr.left;
+        y = wr.top;
+        limit = (int)movedInfo.rcWork.bottom - gap - y;
+    }
+
+    // 流式期间只增不减（避免先缩后涨）；超出可用高度后正文在弹窗内滚动
+    int height = desired;
+    if (!finished_ && error_.empty()) height = std::max(height, streamHeight_);
+    height = std::min(height, std::max(limit, minHeight));
+    streamHeight_ = height;
+    if (userMoved_) {
+        // 只夹回当前显示器工作区
+        POINT p = popupplacement::ClampToWorkArea(x, y, width, height, movedInfo.rcWork, gap);
+        x = p.x;
+        y = p.y;
+    }
+
+    viewportHeight_ = std::max(px(20), height - chrome);
+    const int maxScroll = std::max(0, textHeight_ - viewportHeight_);
+    scrollY_ = followTail_ && !translation_.empty() ? maxScroll : std::clamp(scrollY_, 0, maxScroll);
 
     // 命中区域
     const int chipH = px(20);
@@ -300,14 +354,14 @@ void PopupWindow::layoutAndResize() {
             rcSwitch_ = {rcRetry_.left - px(10) - px(96), btnY, rcRetry_.left - px(10), btnY + btnH};
     } else if (hasButtons) {
         rcRetry_ = {};
-        int x = width - padX;
+        int right = width - padX;
         if (replaceVisible()) {
-            rcReplace_ = {x - replaceW, btnY, x, btnY + btnH};
-            x = rcReplace_.left - px(10);
+            rcReplace_ = {right - replaceW, btnY, right, btnY + btnH};
+            right = rcReplace_.left - px(10);
         } else {
             rcReplace_ = {};
         }
-        rcCopy_ = {x - copyW, btnY, x, btnY + btnH};
+        rcCopy_ = {right - copyW, btnY, right, btnY + btnH};
         if (showListen())
             rcListen_ = {rcCopy_.left - px(10) - listenW, btnY, rcCopy_.left - px(10), btnY + btnH};
         const int switchW = px(96);
@@ -316,34 +370,6 @@ void PopupWindow::layoutAndResize() {
             rcSwitch_ = {switchRight - switchW, btnY, switchRight, btnY + btnH};
     } else {
         rcCopy_ = rcReplace_ = rcRetry_ = RECT{};
-    }
-
-    // 定位：拖动过 → 保持当前位置（只夹回当前显示器工作区）；
-    // 否则优先锚点下方，放不下改上方；夹在锚点所在显示器工作区内
-    int x, y;
-    if (userMoved_) {
-        RECT wr{};
-        GetWindowRect(hwnd_, &wr);
-        MONITORINFO ci{sizeof(ci)};
-        GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &ci);
-        POINT p = popupplacement::ClampToWorkArea(wr.left, wr.top, width, height, ci.rcWork, px(8));
-        x = p.x;
-        y = p.y;
-    } else {
-        HMONITOR mon = MonitorFromRect(&anchor_, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO mi{sizeof(mi)};
-        GetMonitorInfoW(mon, &mi);
-        const RECT& wa = mi.rcWork;
-        x = anchor_.left;
-        y = anchor_.bottom + px(8);
-        if (!placedAbove_ && y + height > wa.bottom - px(8)) placedAbove_ = true;
-        if (placedAbove_) {
-            y = anchor_.top - px(8) - height;
-            if (y < wa.top + px(8)) y = wa.top + px(8);
-        }
-        POINT p = popupplacement::ClampToWorkArea(x, y, width, height, wa, px(8));
-        x = p.x;
-        y = p.y;
     }
 
     SetWindowPos(hwnd_, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
@@ -760,6 +786,10 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd_, kCopiedTimer);
             copiedFlash_ = false;
             if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        } else if (wp == kLayoutTimer) {
+            flushLayout();
+            layoutAndResize();
+            InvalidateRect(hwnd_, nullptr, FALSE);
         } else if (wp == kTideTimer) {
             ++tideTick_;
             if (tidePhase_ == TidePhase::Settling && ++settleTicks_ >= 15) {
@@ -774,6 +804,7 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             int step = MulDiv(36, (int)dpi_, 96);
             scrollY_ = std::clamp(scrollY_ - GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA * step,
                                   0, textHeight_ - viewportHeight_);
+            followTail_ = scrollY_ >= textHeight_ - viewportHeight_;
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
         return 0;
