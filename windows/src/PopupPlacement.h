@@ -7,19 +7,15 @@
 
 namespace popupplacement {
 
-// 弹窗尺寸设置的取值范围（逻辑像素，与 macOS 一致）
+// 弹窗尺寸设置的取值范围（逻辑像素，与 macOS 一致）。设置值 0 = 自动（宽取屏幕 1/3，高不限）
 constexpr int kMinWidth = 360;
 constexpr int kMinHeight = 200;
-constexpr int kLimitMax = 1200;
+constexpr int kLimitMax = 9999;  // 只防异常值；实际尺寸再夹进工作区
 constexpr int kDefaultMaxWidth = 520;
 constexpr int kDefaultMaxHeight = 440;
 
-/// 设置里的最大宽/高：越界回落默认值
-inline int SanitizeMaxWidth(int v) { return v >= kMinWidth && v <= kLimitMax ? v : kDefaultMaxWidth; }
-inline int SanitizeMaxHeight(int v) { return v >= kMinHeight && v <= kLimitMax ? v : kDefaultMaxHeight; }
-
-/// 记住的手动尺寸：0 = 自动；其余夹进 [最小, 上限]
-inline int SanitizeManualSize(int v, int minimum) { return v <= 0 ? 0 : std::clamp(v, minimum, kLimitMax); }
+/// 设置里的宽/高：≤0 为自动（0），其余夹进 [最小, kLimitMax]
+inline int SanitizeSize(int v, int minimum) { return v <= 0 ? 0 : std::clamp(v, minimum, kLimitMax); }
 
 /// 把 width×height 夹进 [minW, maxW]×[minH, maxH]，再夹进工作区（四周留 margin）。
 /// 下限优先于上限（上限小于下限时取下限）。

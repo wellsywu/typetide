@@ -5,6 +5,7 @@
 #include "Hooks.h"
 #include "PopupPlacement.h"
 #include "Settings.h"
+#include "SettingsWindow.h"
 #include "Util.h"
 #include "UITheme.h"
 #include <dwmapi.h>
@@ -97,6 +98,7 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     anchor_ = anchor;
     dragging_ = false;
     userMoved_ = false;
+    heightPinned_ = false;
 
     static bool registered = [] {
         WNDCLASSW wc{};
@@ -274,17 +276,20 @@ void PopupWindow::layoutAndResize() {
     const int workHeight = sizeInfo.rcWork.bottom - sizeInfo.rcWork.top;
     const int padX = px(ui::spacing::Large);
     const int gap = px(8);
-    // 尺寸上限来自设置；用户拖过边缘则沿用记住的尺寸（主线程读设置）
+    // 宽：设置值，0 = 屏幕 1/3；高：随内容长到设置值，0 = 不限（主线程读设置）。都不超出工作区
     const Settings& settings = Settings::shared();
-    const int maxW = std::min(px(popupplacement::SanitizeMaxWidth(settings.popupMaxWidth)), workWidth - gap * 2);
-    const int maxH = std::min(px(popupplacement::SanitizeMaxHeight(settings.popupMaxHeight)), workHeight - gap * 2);
-    const bool manualSize = settings.popupWidth > 0 && settings.popupHeight > 0;
+    const int areaW = workWidth - gap * 2, areaH = workHeight - gap * 2;
+    const int setW = popupplacement::SanitizeSize(settings.popupMaxWidth, popupplacement::kMinWidth);
+    const int setH = popupplacement::SanitizeSize(settings.popupMaxHeight, popupplacement::kMinHeight);
+    const int maxH = setH ? std::min(px(setH), areaH) : areaH;
+    // 本弹窗拖过下边缘：高度固定为拖出的值，不再随内容收缩
+    const bool pinHeight = heightPinned_ && setH;
     // 按钮行（Explain + Listen + Copy + Replace）在最窄弹窗里也要放得下；
     // 按可能出现的全部按钮预留，按钮出现、模式切换时宽度都不变
     const int buttonRowW = padX * 2 + px(70) + px(84 + 10) * 2 + px(96 + 10);
     minWidth_ = std::max(px(popupplacement::kMinWidth), buttonRowW);
-    width_ = manualSize ? px(settings.popupWidth) : std::max(workWidth / 3, px(popupplacement::kMinWidth));
-    width_ = std::max(minWidth_, std::min(width_, maxW));
+    width_ = setW ? px(setW) : std::max(workWidth / 3, px(popupplacement::kMinWidth));
+    width_ = std::max(minWidth_, std::min(width_, areaW));
     const int width = width_;
     const int headerH = px(36);
     const int padY = px(ui::spacing::Medium);
@@ -319,9 +324,9 @@ void PopupWindow::layoutAndResize() {
                        btnGap + btnH + padY;
     const int minHeight = chrome + px(20);
     minHeight_ = std::max(px(popupplacement::kMinHeight), minHeight);
-    // 自动：随内容长到上限；手动：用记住的高度（内容在框内滚动）
-    const int desired = manualSize
-        ? std::max(minHeight_, std::min(px(settings.popupHeight), std::max(maxH, minHeight_)))
+    // 随内容长到上限；拖过下边缘则用拖出的高度（内容在框内滚动）
+    const int desired = pinHeight
+        ? std::max(minHeight_, maxH)
         : std::max(minHeight, std::min(chrome + textHeight_, maxH));
 
     // 定位：打开时一次性决定左上角（之后顶边不动，只向下长）；拖动过则以当前位置为准
@@ -350,7 +355,7 @@ void PopupWindow::layoutAndResize() {
 
     // 流式期间只增不减（避免先缩后涨）；超出可用高度后正文在弹窗内滚动
     int height = desired;
-    if (!manualSize && !finished_ && error_.empty()) height = std::max(height, streamHeight_);
+    if (!pinHeight && !finished_ && error_.empty()) height = std::max(height, streamHeight_);
     height = std::min(height, std::max(limit, minHeight));
     streamHeight_ = height;
     if (userMoved_) {
@@ -660,13 +665,16 @@ void PopupWindow::moveResize(POINT screenPoint) {
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
     Settings& s = Settings::shared();
-    const SIZE size = popupplacement::ClampSize(
-        w, h, minWidth_, minHeight_, px(popupplacement::SanitizeMaxWidth(s.popupMaxWidth)),
-        px(popupplacement::SanitizeMaxHeight(s.popupMaxHeight)), mi.rcWork, px(8));
+    const SIZE size = popupplacement::ClampSize(w, h, minWidth_, minHeight_, px(popupplacement::kLimitMax),
+                                                px(popupplacement::kLimitMax), mi.rcWork, px(8));
     // 拖左边时右边不动
     const int x = (resizeEdge_ & kEdgeLeft) ? r.right - size.cx : r.left;
-    s.popupWidth = MulDiv(size.cx, 96, (int)dpi_);
-    s.popupHeight = MulDiv(size.cy, 96, (int)dpi_);
+    // 拖到哪一维就改写哪一维的设置（只拖宽度时高度上限保持不变）
+    if (resizeEdge_ & (kEdgeLeft | kEdgeRight)) s.popupMaxWidth = MulDiv(size.cx, 96, (int)dpi_);
+    if (resizeEdge_ & kEdgeBottom) {
+        s.popupMaxHeight = MulDiv(size.cy, 96, (int)dpi_);
+        heightPinned_ = true;
+    }
     userMoved_ = true;  // 位置也交给用户：之后布局保持当前位置
     SetWindowPos(hwnd_, nullptr, x, r.top, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
     layoutAndResize();
@@ -678,6 +686,7 @@ void PopupWindow::endResize() {
     resizeEdge_ = kEdgeNone;
     if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
     Settings::shared().save();  // 松手才落盘
+    SettingsWindow::refreshPopupSize();
 }
 
 void PopupWindow::showLangMenu() {

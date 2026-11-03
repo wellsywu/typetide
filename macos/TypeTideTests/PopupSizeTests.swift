@@ -41,41 +41,52 @@ final class PopupSizeTests: XCTestCase {
 
     func testDefaultsAndSanitizing() {
         XCTAssertEqual(AppSettings.popupDismiss, .clickOutside)
-        XCTAssertEqual(AppSettings.popupMaxWidth, 520)
-        XCTAssertEqual(AppSettings.popupMaxHeight, 440)
-        XCTAssertNil(AppSettings.popupManualSize)
-
-        UserDefaults.standard.set(5000.0, forKey: AppSettings.Keys.popupMaxWidth)
-        UserDefaults.standard.set(10.0, forKey: AppSettings.Keys.popupMaxHeight)
-        XCTAssertEqual(AppSettings.popupMaxWidth, 520, "out-of-range maximum falls back to default")
+        XCTAssertEqual(AppSettings.popupMaxWidth, 520, "unset width uses the default")
         XCTAssertEqual(AppSettings.popupMaxHeight, 440)
 
-        UserDefaults.standard.set(100.0, forKey: AppSettings.Keys.popupWidth)
-        XCTAssertNil(AppSettings.popupManualSize, "half a remembered size means automatic")
-        UserDefaults.standard.set(150.0, forKey: AppSettings.Keys.popupHeight)
-        XCTAssertEqual(AppSettings.popupManualSize, CGSize(width: 360, height: 200), "raised to the minimum")
+        UserDefaults.standard.set(0.0, forKey: AppSettings.Keys.popupMaxWidth)
+        UserDefaults.standard.set(-5.0, forKey: AppSettings.Keys.popupMaxHeight)
+        XCTAssertNil(AppSettings.popupMaxWidth, "0 means automatic width")
+        XCTAssertNil(AppSettings.popupMaxHeight, "non-positive means no height limit")
+
+        UserDefaults.standard.set(100.0, forKey: AppSettings.Keys.popupMaxWidth)
+        UserDefaults.standard.set(5000.0, forKey: AppSettings.Keys.popupMaxHeight)
+        XCTAssertEqual(AppSettings.popupMaxWidth, 360, "raised to the minimum")
+        XCTAssertEqual(AppSettings.popupMaxHeight, 5000, "large values are allowed")
     }
 
-    func testRoundTripAndReset() {
-        AppSettings.popupDismiss = .manual
-        AppSettings.popupMaxWidth = 800
-        AppSettings.popupManualSize = CGSize(width: 640, height: 380)
-        XCTAssertEqual(AppSettings.popupDismiss, .manual)
-        XCTAssertEqual(AppSettings.popupMaxWidth, 800)
-        XCTAssertEqual(AppSettings.popupManualSize, CGSize(width: 640, height: 380))
-        XCTAssertTrue(PopupController.currentLayout().fillsWindow)
+    func testLegacyDraggedSizeMigrates() {
+        UserDefaults.standard.set(640.0, forKey: AppSettings.Keys.popupWidth)
+        UserDefaults.standard.set(380.0, forKey: AppSettings.Keys.popupHeight)
+        AppSettings.migrateLegacyPopupSize()
+        XCTAssertEqual(AppSettings.popupMaxWidth, 640)
+        XCTAssertEqual(AppSettings.popupMaxHeight, 380)
+        XCTAssertNil(UserDefaults.standard.object(forKey: AppSettings.Keys.popupWidth))
+        XCTAssertNil(UserDefaults.standard.object(forKey: AppSettings.Keys.popupHeight))
+    }
 
-        AppSettings.popupManualSize = nil
-        XCTAssertNil(AppSettings.popupManualSize)
-        let layout = PopupController.currentLayout()
+    func testLayoutFollowsSizeSetting() {
+        AppSettings.popupDismiss = .manual
+        AppSettings.popupMaxWidth = 700
+        AppSettings.popupMaxHeight = 450
+        XCTAssertEqual(AppSettings.popupDismiss, .manual)
+        var layout = PopupController.currentLayout()
         XCTAssertFalse(layout.fillsWindow)
-        XCTAssertEqual(layout.width, 400, "default popup width stays below the maximum")
+        XCTAssertEqual(layout.width, 700, "set width is used as the popup width")
+        XCTAssertEqual(layout.bodyMaxHeight, 300, "height limit minus the chrome")
+
+        AppSettings.popupMaxWidth = nil
+        AppSettings.popupMaxHeight = nil
+        layout = PopupController.currentLayout()
+        XCTAssertEqual(layout.width, TypeTideTheme.Control.popupWidth, "empty width uses the default width")
+        XCTAssertGreaterThan(layout.bodyMaxHeight, 300, "empty height is limited only by the screen")
     }
 
     func testSettingsFieldClamp() {
-        XCTAssertEqual(BehaviorSettingsView.clampLimit(0, minimum: 360, fallback: 520), 520)
-        XCTAssertEqual(BehaviorSettingsView.clampLimit(100, minimum: 360, fallback: 520), 360)
-        XCTAssertEqual(BehaviorSettingsView.clampLimit(5000, minimum: 360, fallback: 520), 1200)
-        XCTAssertEqual(BehaviorSettingsView.clampLimit(700, minimum: 360, fallback: 520), 700)
+        XCTAssertEqual(BehaviorSettingsView.clampLimit(nil, minimum: 360), 0, "empty field means automatic")
+        XCTAssertEqual(BehaviorSettingsView.clampLimit(0, minimum: 360), 0)
+        XCTAssertEqual(BehaviorSettingsView.clampLimit(100, minimum: 360), 360)
+        XCTAssertEqual(BehaviorSettingsView.clampLimit(5000, minimum: 360), 5000)
+        XCTAssertEqual(BehaviorSettingsView.clampLimit(99999, minimum: 360), 9999)
     }
 }

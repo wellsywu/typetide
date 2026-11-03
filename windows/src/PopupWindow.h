@@ -125,7 +125,7 @@ private:
     void moveDrag(POINT screenPoint);
     void endDrag();
 
-    // 边缘缩放：左/右/下边与下方两角（上边是标题栏拖动区）。尺寸记进设置，之后弹窗沿用
+    // 边缘缩放：左/右/下边与下方两角（上边是标题栏拖动区）。拖出的宽/高写回设置，之后弹窗沿用
     enum ResizeEdge : unsigned { kEdgeNone = 0, kEdgeLeft = 1, kEdgeRight = 2, kEdgeBottom = 4 };
     unsigned resizeEdge_ = kEdgeNone;
     RECT resizeStartRect_{};
@@ -133,6 +133,8 @@ private:
     unsigned edgeAt(POINT clientPt) const;
     void moveResize(POINT screenPoint);
     void endResize();
+
+    bool heightPinned_ = false;  // 本弹窗拖过下边缘：高度不随内容收缩
 
     // 仅手动关闭（✕ / Esc）：点外部不关，新的翻译复用本弹窗
     bool keepOpen_ = false;

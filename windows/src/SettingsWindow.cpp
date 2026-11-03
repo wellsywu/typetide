@@ -82,7 +82,7 @@ enum CtrlId : int {
     kSpeechRateLabel, kSpeechRate, kNativeVoiceLabel, kNativeVoice, kNativeVoicePreview,
     kForeignVoiceLabel, kForeignVoice, kForeignVoicePreview, kAutoSpeak, kSpeechHint,
     kPopupDismissLabel, kPopupDismiss, kPopupSizeLabel, kPopupMaxWidth, kPopupTimes, kPopupMaxHeight,
-    kPopupResetSize, kPopupHint, kPopupDismissHint, kPopupUnit,
+    kPopupHint, kPopupDismissHint, kPopupUnit,
     // Skip apps
     kSkipEdit, kSkipAdd, kSkipList, kSkipRemove, kSkipHint,
     // Diagnostics
@@ -541,6 +541,13 @@ void fillVoiceCombo(int comboId, Language language, std::vector<std::wstring>& i
     SendMessageW(combo, CB_SETCURSEL, selected, 0);
 }
 
+/// 弹窗宽高输入框：0 显示为空（自动 / 不限）
+void showPopupSize(const Settings& s) {
+    auto show = [](HWND edit, int v) { SetWindowTextW(edit, v > 0 ? std::to_wstring(v).c_str() : L""); };
+    show(ctrl(kPopupMaxWidth), s.popupMaxWidth);
+    show(ctrl(kPopupMaxHeight), s.popupMaxHeight);
+}
+
 void fillVoiceCombos() {
     const Settings& s = Settings::shared();
     fillVoiceCombo(kNativeVoice, s.nativeLanguage, g.nativeVoiceIds);
@@ -890,14 +897,13 @@ void buildPages() {
         make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, x + 150, y + 410, 250, 120, kPopupDismiss),
         makeLabel(i18n::Text(L"Keep open: the next translation reuses the open popup.", L"常驻时，新的翻译会复用当前弹窗。"),
                   x + 150, y + 440, w - 150, kPopupDismissHint),
-        makeLabel(i18n::Text(L"Max size:", L"最大尺寸："), x, y + 471, 140, kPopupSizeLabel),
+        makeLabel(i18n::Text(L"Size:", L"尺寸："), x, y + 471, 140, kPopupSizeLabel),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_CENTER, x + 150, y + 468, 60, 24, kPopupMaxWidth),
         make(L"STATIC", L"×", SS_CENTER, x + 210, y + 471, 20, 18, kPopupTimes),
         make(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_CENTER, x + 230, y + 468, 60, 24, kPopupMaxHeight),
         makeLabel(i18n::Text(L"px", L"像素"), x + 298, y + 471, 40, kPopupUnit),
-        make(L"BUTTON", i18n::Text(L"Reset to auto size", L"恢复自动大小"), WS_TABSTOP | BS_PUSHBUTTON, x + 350, y + 467, 150, 26, kPopupResetSize),
-        makeLabel(i18n::Text(L"Grows with the text up to this size. Drag the left, right or bottom edge to set your own size; it's remembered.",
-                             L"弹窗随内容变大，不超过此尺寸；拖动左、右、下边缘可自定义大小，并会记住。"),
+        makeLabel(i18n::Text(L"Width is fixed; height grows with the text up to the limit, then scrolls. Leave empty for automatic: 1/3 of the screen wide, no height limit. Dragging the popup's edges updates these values.",
+                             L"宽度固定；高度随内容增长，到上限后滚动。留空为自动：宽度取屏幕 1/3，高度不限。拖动弹窗边缘会同步更新这两个值。"),
                   x + 150, y + 500, w - 150, kPopupHint),
     };
     g.pages[kPageBehavior].insert(g.pages[kPageBehavior].end(), controls.begin(), controls.end());
@@ -930,9 +936,10 @@ void buildPages() {
                                 i18n::Text(L"Only ✕ or Esc (keep open)", L"仅 ✕ 或 Esc（常驻）")})
         SendMessageW(ctrl(kPopupDismiss), CB_ADDSTRING, 0, (LPARAM)item);
     SendMessageW(ctrl(kPopupDismiss), CB_SETCURSEL, s.popupDismiss == PopupDismiss::Manual ? 1 : 0, 0);
-    SetWindowTextW(ctrl(kPopupMaxWidth), std::to_wstring(s.popupMaxWidth).c_str());
-    SetWindowTextW(ctrl(kPopupMaxHeight), std::to_wstring(s.popupMaxHeight).c_str());
-    SetWindowPos(ctrl(kPopupHint), nullptr, px(x + 150), px(y + 500), px(w - 150), px(36), SWP_NOZORDER);
+    SendMessageW(ctrl(kPopupMaxWidth), EM_SETCUEBANNER, TRUE, (LPARAM)i18n::Text(L"Auto", L"自动"));
+    SendMessageW(ctrl(kPopupMaxHeight), EM_SETCUEBANNER, TRUE, (LPARAM)i18n::Text(L"No limit", L"不限"));
+    showPopupSize(s);
+    SetWindowPos(ctrl(kPopupHint), nullptr, px(x + 150), px(y + 500), px(w - 150), px(54), SWP_NOZORDER);
 
     // --- Skip Apps ---
     y = 82;
@@ -1392,20 +1399,15 @@ void onCommand(int id, int code) {
         break;
     case kPopupMaxWidth:
     case kPopupMaxHeight: {
-        // 输入过程中的中间值（如 "5"）不能生效，离开输入框时再夹进范围并写回
+        // 输入过程中的中间值（如 "5"）不能生效，离开输入框时再夹进范围并写回；留空 = 自动
         if (code != EN_KILLFOCUS) return;
         const bool isWidth = id == kPopupMaxWidth;
-        const int typed = _wtoi(editText(ctrl(id)).c_str());
-        const int minimum = isWidth ? popupplacement::kMinWidth : popupplacement::kMinHeight;
         int& field = isWidth ? s.popupMaxWidth : s.popupMaxHeight;
-        field = typed <= 0 ? (isWidth ? popupplacement::kDefaultMaxWidth : popupplacement::kDefaultMaxHeight)
-                           : std::clamp(typed, minimum, popupplacement::kLimitMax);
-        SetWindowTextW(ctrl(id), std::to_wstring(field).c_str());
+        field = popupplacement::SanitizeSize(_wtoi(editText(ctrl(id)).c_str()),
+                                             isWidth ? popupplacement::kMinWidth : popupplacement::kMinHeight);
+        showPopupSize(s);
         break;
     }
-    case kPopupResetSize:
-        s.popupWidth = s.popupHeight = 0;
-        break;
 
     case kSkipAdd: {
         std::wstring app = util::Trim(editText(ctrl(kSkipEdit)));
@@ -1474,7 +1476,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lp);
-        info->ptMinTrackSize = {px(760), px(660)};
+        info->ptMinTrackSize = {px(760), px(680)};
         return 0;
     }
     case WM_SIZE:
@@ -1667,6 +1669,10 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 namespace SettingsWindow {
+
+void refreshPopupSize() {
+    if (g.hwnd) showPopupSize(Settings::shared());
+}
 
 void open(HWND appWindow) {
     if (g.hwnd) {

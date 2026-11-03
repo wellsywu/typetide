@@ -2,7 +2,7 @@
 //  PopupController.swift
 //  TypeTide
 //
-//  管理单个翻译弹窗 NSPanel：定位、显示、尺寸（自动 / 手动拖边缘）、关闭方式。
+//  管理单个翻译弹窗 NSPanel：定位、显示、尺寸（设置的宽高，拖边缘写回设置）、关闭方式。
 //
 
 import AppKit
@@ -18,6 +18,7 @@ final class PopupController {
     private(set) var currentModel: TranslationPopupModel?
     private var layout = PopupLayout()
     private var resizedSize: CGSize?
+    private var resizedEdges: PopupResizeEdges = []
     private var clickMonitor: Any?
     private var keyMonitor: Any?
     private var globalKeyMonitor: Any?
@@ -52,8 +53,7 @@ final class PopupController {
 
         close()
         layout = Self.currentLayout()
-        let size = layout.fillsWindow ? (AppSettings.popupManualSize ?? .zero)
-                                      : CGSize(width: layout.width, height: estimatedHeight)
+        let size = CGSize(width: layout.width, height: estimatedHeight)
         let panel = NSPanel(contentRect: computeFrame(anchor: anchor, size: size),
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -66,7 +66,7 @@ final class PopupController {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let hosting = NSHostingView(rootView: TranslationPopupView(model: model, layout: layout))
         // 自动尺寸：面板跟随内容；手动尺寸：面板大小由我们决定，内容铺满
-        hosting.sizingOptions = layout.fillsWindow ? [] : .standardBounds
+        hosting.sizingOptions = .standardBounds
         panel.contentView = hosting
         panel.orderFrontRegardless()
 
@@ -92,12 +92,15 @@ final class PopupController {
 
     // MARK: 尺寸
 
-    /// 由设置得出的布局：记住了手动尺寸就铺满面板，否则定宽 + 正文限高
+    /// 由设置得出的布局：宽 = 设置值（nil 用默认宽度）；正文随内容长到高度上限（nil 只受屏幕限制）
     static func currentLayout() -> PopupLayout {
+        AppSettings.migrateLegacyPopupSize()
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var layout = PopupLayout()
-        layout.width = min(max(TypeTideTheme.Control.popupWidth, PopupSizeLimits.minWidth), AppSettings.popupMaxWidth)
-        layout.bodyMaxHeight = max(80, AppSettings.popupMaxHeight - chromeHeight)
-        layout.fillsWindow = AppSettings.popupManualSize != nil
+        let width = AppSettings.popupMaxWidth ?? TypeTideTheme.Control.popupWidth
+        layout.width = min(max(width, PopupSizeLimits.minWidth), visible.width - 16)
+        let height = min(AppSettings.popupMaxHeight ?? visible.height, visible.height - 16)
+        layout.bodyMaxHeight = max(80, height - chromeHeight)
         return layout
     }
 
@@ -116,20 +119,23 @@ final class PopupController {
         if edges.contains(.bottom) { height -= delta.dy }  // 屏幕坐标 y 向上：往下拖 dy 为负
         let visible = panel.screen?.visibleFrame ?? start
         let size = PopupSizeLimits.clamp(CGSize(width: width, height: height),
-                                         maxWidth: AppSettings.popupMaxWidth,
-                                         maxHeight: AppSettings.popupMaxHeight,
+                                         maxWidth: PopupSizeLimits.limitMax,
+                                         maxHeight: PopupSizeLimits.limitMax,
                                          visible: visible, margin: 8)
         let x = edges.contains(.left) ? start.maxX - size.width : start.minX
         panel.setFrame(NSRect(x: x, y: start.maxY - size.height, width: size.width, height: size.height),
                        display: true)
         resizedSize = size
+        resizedEdges.formUnion(edges)
     }
 
-    /// 松手时记住尺寸，之后的弹窗沿用
+    /// 松手时把拖到的那一维写回宽高设置（只拖宽度时高度上限不变），之后的弹窗沿用
     func endResize() {
         guard let size = resizedSize else { return }
         resizedSize = nil
-        AppSettings.popupManualSize = size
+        if !resizedEdges.isDisjoint(with: [.left, .right]) { AppSettings.popupMaxWidth = size.width }
+        if resizedEdges.contains(.bottom) { AppSettings.popupMaxHeight = size.height }
+        resizedEdges = []
     }
 
     private func computeFrame(anchor: NSRect, size: CGSize) -> NSRect {

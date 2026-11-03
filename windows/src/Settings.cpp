@@ -152,11 +152,14 @@ void Settings::load() {
 
     popupDismiss = str("popupDismiss", "clickOutside") == "manual" ? PopupDismiss::Manual
                                                                  : PopupDismiss::ClickOutside;
-    popupMaxWidth = popupplacement::SanitizeMaxWidth(root["popupMaxWidth"].asInt(popupMaxWidth));
-    popupMaxHeight = popupplacement::SanitizeMaxHeight(root["popupMaxHeight"].asInt(popupMaxHeight));
-    popupWidth = popupplacement::SanitizeManualSize(root["popupWidth"].asInt(0), popupplacement::kMinWidth);
-    popupHeight = popupplacement::SanitizeManualSize(root["popupHeight"].asInt(0), popupplacement::kMinHeight);
-    if (!popupWidth || !popupHeight) popupWidth = popupHeight = 0;  // 只记了一半视为自动
+    popupMaxWidth = popupplacement::SanitizeSize(root["popupMaxWidth"].asInt(popupMaxWidth), popupplacement::kMinWidth);
+    popupMaxHeight = popupplacement::SanitizeSize(root["popupMaxHeight"].asInt(popupMaxHeight), popupplacement::kMinHeight);
+    // 旧版另存的拖动尺寸并入宽高设置（之后不再写出这两个键）
+    const int legacyW = root["popupWidth"].asInt(0), legacyH = root["popupHeight"].asInt(0);
+    if (legacyW > 0 && legacyH > 0) {
+        popupMaxWidth = popupplacement::SanitizeSize(legacyW, popupplacement::kMinWidth);
+        popupMaxHeight = popupplacement::SanitizeSize(legacyH, popupplacement::kMinHeight);
+    }
 
     if (root["speechRate"].type() == json::Value::Type::Number) {
         const double rate = root["speechRate"].asNumber(speechRate);
@@ -258,8 +261,6 @@ bool Settings::save() const {
     root["popupDismiss"] = popupDismiss == PopupDismiss::Manual ? "manual" : "clickOutside";
     root["popupMaxWidth"] = popupMaxWidth;
     root["popupMaxHeight"] = popupMaxHeight;
-    root["popupWidth"] = popupWidth;
-    root["popupHeight"] = popupHeight;
 
     root["speechRate"] = speechRate;
     root["autoSpeakTranslation"] = autoSpeakTranslation;

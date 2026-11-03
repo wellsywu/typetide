@@ -174,16 +174,14 @@ enum PopupDismiss: String, CaseIterable, Identifiable {
 enum PopupSizeLimits {
     static let minWidth: CGFloat = 360
     static let minHeight: CGFloat = 200
-    static let limitMax: CGFloat = 1200
+    static let limitMax: CGFloat = 9999  // 只防异常值；实际尺寸再夹进可见区域
     static let defaultMaxWidth: CGFloat = 520
     static let defaultMaxHeight: CGFloat = 440
 
-    /// 设置里的最大宽/高：越界回落默认值
-    static func sanitizeMaxWidth(_ v: Double) -> CGFloat {
-        (Double(minWidth)...Double(limitMax)).contains(v) ? CGFloat(v) : defaultMaxWidth
-    }
-    static func sanitizeMaxHeight(_ v: Double) -> CGFloat {
-        (Double(minHeight)...Double(limitMax)).contains(v) ? CGFloat(v) : defaultMaxHeight
+    /// 设置里的宽/高：≤0 为自动（nil），其余夹进 [最小, limitMax]
+    static func sanitize(_ v: Double, minimum: CGFloat) -> CGFloat? {
+        guard v > 0 else { return nil }
+        return min(max(CGFloat(v), minimum), limitMax)
     }
 
     /// 把尺寸夹进 [最小, 设置上限]，再夹进可见区域（四周留 margin）；下限优先
@@ -252,6 +250,7 @@ enum AppSettings {
         static let popupDismiss = "popupDismiss"
         static let popupMaxWidth = "popupMaxWidth"
         static let popupMaxHeight = "popupMaxHeight"
+        // 旧版单独保存的拖动尺寸，只用于迁移
         static let popupWidth = "popupWidth"
         static let popupHeight = "popupHeight"
     }
@@ -412,32 +411,31 @@ enum AppSettings {
         get { PopupDismiss(rawValue: d.string(forKey: Keys.popupDismiss) ?? "") ?? .clickOutside }
         set { d.set(newValue.rawValue, forKey: Keys.popupDismiss) }
     }
-    /// 自动与手动尺寸的上限（点）；未设置时为默认值
-    static var popupMaxWidth: CGFloat {
-        get { PopupSizeLimits.sanitizeMaxWidth(d.double(forKey: Keys.popupMaxWidth)) }
-        set { d.set(Double(newValue), forKey: Keys.popupMaxWidth) }
+    /// 弹窗宽度（点）：固定宽度；nil = 自动。存 0 表示自动，未存过取默认值。拖左右边缘会改写
+    static var popupMaxWidth: CGFloat? {
+        get { sizeSetting(Keys.popupMaxWidth, minimum: PopupSizeLimits.minWidth, fallback: PopupSizeLimits.defaultMaxWidth) }
+        set { d.set(Double(newValue ?? 0), forKey: Keys.popupMaxWidth) }
     }
-    static var popupMaxHeight: CGFloat {
-        get { PopupSizeLimits.sanitizeMaxHeight(d.double(forKey: Keys.popupMaxHeight)) }
-        set { d.set(Double(newValue), forKey: Keys.popupMaxHeight) }
+    /// 弹窗高度上限（点）：随内容长到此值后滚动；nil = 不限。拖下边缘会改写
+    static var popupMaxHeight: CGFloat? {
+        get { sizeSetting(Keys.popupMaxHeight, minimum: PopupSizeLimits.minHeight, fallback: PopupSizeLimits.defaultMaxHeight) }
+        set { d.set(Double(newValue ?? 0), forKey: Keys.popupMaxHeight) }
     }
-    /// 用户拖边缘调出的尺寸；nil = 按内容自动
-    static var popupManualSize: CGSize? {
-        get {
-            let w = d.double(forKey: Keys.popupWidth), h = d.double(forKey: Keys.popupHeight)
-            guard w > 0, h > 0 else { return nil }
-            return CGSize(width: min(max(w, Double(PopupSizeLimits.minWidth)), Double(PopupSizeLimits.limitMax)),
-                          height: min(max(h, Double(PopupSizeLimits.minHeight)), Double(PopupSizeLimits.limitMax)))
+
+    private static func sizeSetting(_ key: String, minimum: CGFloat, fallback: CGFloat) -> CGFloat? {
+        guard d.object(forKey: key) != nil else { return fallback }
+        return PopupSizeLimits.sanitize(d.double(forKey: key), minimum: minimum)
+    }
+
+    /// 旧版另存的拖动尺寸并入宽高设置，然后删除
+    static func migrateLegacyPopupSize() {
+        let w = d.double(forKey: Keys.popupWidth), h = d.double(forKey: Keys.popupHeight)
+        if w > 0, h > 0 {
+            popupMaxWidth = PopupSizeLimits.sanitize(w, minimum: PopupSizeLimits.minWidth)
+            popupMaxHeight = PopupSizeLimits.sanitize(h, minimum: PopupSizeLimits.minHeight)
         }
-        set {
-            if let newValue {
-                d.set(Double(newValue.width), forKey: Keys.popupWidth)
-                d.set(Double(newValue.height), forKey: Keys.popupHeight)
-            } else {
-                d.removeObject(forKey: Keys.popupWidth)
-                d.removeObject(forKey: Keys.popupHeight)
-            }
-        }
+        d.removeObject(forKey: Keys.popupWidth)
+        d.removeObject(forKey: Keys.popupHeight)
     }
 
     /// 跳过列表兼容现有逗号分隔存储；匹配应用名、bundle id 或 .app 名称。

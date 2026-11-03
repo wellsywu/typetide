@@ -92,7 +92,7 @@ final class TranslationPopupModel: ObservableObject {
     }
 }
 
-/// 弹窗尺寸模式：自动（定宽，正文随内容长到上限）或固定（铺满面板，正文在框内滚动）
+/// 弹窗尺寸模式：定宽、正文随内容长到上限；本弹窗被拖过边缘后改为铺满面板，正文在框内滚动
 struct PopupLayout: Equatable {
     var width: CGFloat = TypeTideTheme.Control.popupWidth
     var bodyMaxHeight: CGFloat = 260

@@ -80,10 +80,8 @@ struct Settings {
 
     // 弹窗（尺寸均为逻辑像素，取值范围见 PopupPlacement.h）
     PopupDismiss popupDismiss = PopupDismiss::ClickOutside;
-    int popupMaxWidth = 520;   // 自动与手动尺寸都受限
-    int popupMaxHeight = 440;
-    int popupWidth = 0;        // 用户拖边缘调出的尺寸；0 = 按内容自动
-    int popupHeight = 0;
+    int popupMaxWidth = 520;   // 固定宽度；0 = 自动（屏幕 1/3）。拖左右边缘会改写
+    int popupMaxHeight = 440;  // 高度随内容长到此值后滚动；0 = 不限。拖下边缘会改写
 
     // 朗读
     double speechRate = 1.0;               // 0.5–2.0 倍速

@@ -4,6 +4,8 @@
 #include "Settings.h"
 #include "TestSupport.h"
 #include "Util.h"
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -144,7 +146,6 @@ struct PopupTestState {
         s.popupDismiss = PopupDismiss::ClickOutside;
         s.popupMaxWidth = popupplacement::kDefaultMaxWidth;
         s.popupMaxHeight = popupplacement::kDefaultMaxHeight;
-        s.popupWidth = s.popupHeight = 0;
     }
     ~PopupTestState() {
         PopupWindow::shared().close();
@@ -163,47 +164,96 @@ void RunSizeRuleSelfTests() {
     Check(s.cx == 1000 - 16 && s.cy == 700 - 16, "size is capped by the work area");
     s = popupplacement::ClampSize(400, 300, 500, 200, 450, 440, wa, 8);
     Check(s.cx == 500, "minimum wins over a smaller maximum");
-    Check(popupplacement::SanitizeMaxWidth(5000) == 520 && popupplacement::SanitizeMaxWidth(800) == 800 &&
-          popupplacement::SanitizeMaxHeight(10) == 440,
-          "out-of-range maximums fall back to defaults");
-    Check(popupplacement::SanitizeManualSize(0, 360) == 0 && popupplacement::SanitizeManualSize(100, 360) == 360,
-          "manual size: 0 means automatic, small values are raised to the minimum");
+    Check(popupplacement::SanitizeSize(0, 360) == 0 && popupplacement::SanitizeSize(-5, 360) == 0,
+          "size setting: 0 or negative means automatic");
+    Check(popupplacement::SanitizeSize(100, 360) == 360 && popupplacement::SanitizeSize(5000, 360) == 5000 &&
+          popupplacement::SanitizeSize(99999, 360) == popupplacement::kLimitMax,
+          "size setting: raised to the minimum, large values allowed");
 }
 
 void RunPopupSettingsSelfTests() {
     Settings& s = Settings::shared();
     s.popupDismiss = PopupDismiss::Manual;
     s.popupMaxWidth = 800;
-    s.popupMaxHeight = 600;
-    s.popupWidth = 640;
-    s.popupHeight = 380;
+    s.popupMaxHeight = 0;
     Check(s.save(), "popup settings saved");
     Settings loaded;
     loaded.load();
-    Check(loaded.popupDismiss == PopupDismiss::Manual && loaded.popupMaxWidth == 800 &&
-          loaded.popupMaxHeight == 600 && loaded.popupWidth == 640 && loaded.popupHeight == 380,
-          "popup settings round-trip");
-    s.popupMaxWidth = 5000;
-    s.popupWidth = 100;
-    s.popupHeight = 0;
+    Check(loaded.popupDismiss == PopupDismiss::Manual && loaded.popupMaxWidth == 800 && loaded.popupMaxHeight == 0,
+          "popup settings round-trip (0 = automatic)");
+    s.popupMaxWidth = 100;
     s.save();
     loaded.load();
-    Check(loaded.popupMaxWidth == 520 && loaded.popupWidth == 0 && loaded.popupHeight == 0,
-          "invalid popup sizes are sanitized on load");
+    Check(loaded.popupMaxWidth == popupplacement::kMinWidth, "too-small popup width is raised on load");
+
+    // 旧版单独保存的拖动尺寸并入宽高设置
+    const std::wstring path = util::AppDataDir() + L"\\settings.json";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
+        fputs("{\"popupMaxWidth\":520,\"popupMaxHeight\":440,\"popupWidth\":640,\"popupHeight\":380}", f);
+        fclose(f);
+    }
+    loaded.load();
+    Check(loaded.popupMaxWidth == 640 && loaded.popupMaxHeight == 380,
+          "legacy dragged size migrates into the size setting");
     s.popupDismiss = PopupDismiss::ClickOutside;
     s.popupMaxWidth = popupplacement::kDefaultMaxWidth;
     s.popupMaxHeight = popupplacement::kDefaultMaxHeight;
-    s.popupWidth = s.popupHeight = 0;
+}
+
+/// 宽 = 设置值（0 = 工作区 1/3）；高随内容长到设置值（0 = 不限）
+void RunSizeSettingSelfTests() {
+    Settings& s = Settings::shared();
+    auto& popup = PopupWindow::shared();
+    const RECT anchor{200, 120, 300, 140};
+    auto openSize = [&](const std::wstring& text) {
+        popup.show(L"size", Language::English, anchor, false);
+        popup.appendDelta(text);
+        popup.finishTranslation();
+        RECT r{};
+        if (HWND w = OwnPopupWindow()) GetWindowRect(w, &r);
+        popup.close();
+        return r;
+    };
+    std::wstring longText;
+    for (int i = 0; i < 80; ++i) longText += L"A long translated line that wraps and keeps the popup growing. ";
+    popup.show(L"probe", Language::English, anchor, false);
+    HWND probe = OwnPopupWindow();
+    const int dpi = probe ? (int)GetDpiForWindow(probe) : 96;
+    popup.close();
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &mi);
+    const int workW = mi.rcWork.right - mi.rcWork.left;
+
+    s.popupMaxWidth = 700;
+    s.popupMaxHeight = 300;
+    RECT r = openSize(L"Short");
+    Check(r.right - r.left == MulDiv(700, dpi, 96), "set width is used as the popup width", RectText(r));
+    Check(r.bottom - r.top < MulDiv(300, dpi, 96), "short text stays below the height limit", RectText(r));
+    r = openSize(longText);
+    Check(r.bottom - r.top == MulDiv(300, dpi, 96), "long text stops at the set height", RectText(r));
+
+    s.popupMaxWidth = 0;
+    s.popupMaxHeight = 0;
+    r = openSize(longText);
+    Check(r.right - r.left == std::max(workW / 3, MulDiv(popupplacement::kMinWidth, dpi, 96)),
+          "empty width is 1/3 of the work area", RectText(r));
+    Check(r.bottom - r.top > MulDiv(popupplacement::kDefaultMaxHeight, dpi, 96),
+          "empty height has no limit besides the screen", RectText(r));
+
+    s.popupMaxWidth = popupplacement::kDefaultMaxWidth;
+    s.popupMaxHeight = popupplacement::kDefaultMaxHeight;
 }
 
 void RunResizeAndDismissSelfTests() {
     printf("[popup resize and close mode]\n");
     RunSizeRuleSelfTests();
     RunPopupSettingsSelfTests();
+    RunSizeSettingSelfTests();
 
     Settings& s = Settings::shared();
-    s.popupMaxWidth = 1000;
-    s.popupMaxHeight = 1000;
+    s.popupMaxWidth = 500;
+    s.popupMaxHeight = 0;
     auto& popup = PopupWindow::shared();
     const RECT anchor{200, 200, 300, 220};
     popup.show(L"resize test", Language::English, anchor, false);
@@ -223,7 +273,8 @@ void RunResizeAndDismissSelfTests() {
     auto within1 = [](LONG a, LONG b) { return std::abs(a - b) <= 1; };
     Check(after.left == before.left && within1(after.right - after.left, width + 60),
           "right edge drag widens the popup", RectText(before) + " -> " + RectText(after));
-    Check(after.right - after.left == MulDiv(s.popupWidth, dpi, 96), "dragged width is remembered");
+    Check(after.right - after.left == MulDiv(s.popupMaxWidth, dpi, 96) && s.popupMaxHeight == 0,
+          "width drag writes only the width setting");
 
     before = after;
     width = before.right - before.left;
@@ -237,33 +288,35 @@ void RunResizeAndDismissSelfTests() {
     before = after;
     height = before.bottom - before.top;
     SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, height - 2));
-    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100, height - 2 + 50));
-    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(100, height - 2 + 50));
+    // 自动高度可能低于手动下限（200），拖 100 保证结果在下限之上
+    SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(100, height - 2 + 100));
+    SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(100, height - 2 + 100));
     GetWindowRect(window, &after);
-    Check(after.top == before.top && within1(after.bottom - after.top, height + 50),
+    Check(after.top == before.top && within1(after.bottom - after.top, height + 100),
           "bottom edge drag makes the popup taller", RectText(before) + " -> " + RectText(after));
     Settings saved;
     saved.load();
-    Check(saved.popupWidth == s.popupWidth && saved.popupHeight == s.popupHeight && saved.popupHeight > 0,
-          "remembered size is saved when the drag ends");
+    Check(saved.popupMaxWidth == s.popupMaxWidth && saved.popupMaxHeight == s.popupMaxHeight &&
+          saved.popupMaxHeight > 0, "dragged size is saved into the size setting when the drag ends");
     const LONG rememberedW = after.right - after.left, rememberedH = after.bottom - after.top;
     popup.appendDelta(L"Short");
     popup.finishTranslation();
     GetWindowRect(window, &after);
     Check(after.right - after.left == rememberedW && after.bottom - after.top == rememberedH,
-          "manual size does not shrink to the content");
+          "dragged height does not shrink to the content in this popup");
     popup.close();
 
     popup.show(L"next", Language::English, anchor, false);
     window = OwnPopupWindow();
     if (!window) return;
     GetWindowRect(window, &after);
-    Check(after.right - after.left == rememberedW && after.bottom - after.top == rememberedH,
-          "next popup opens at the remembered size", RectText(after));
+    Check(after.right - after.left == rememberedW && after.bottom - after.top < rememberedH,
+          "next popup keeps the width and fits short content below the height limit", RectText(after));
     popup.close();
 
     // 仅手动关闭：新的翻译复用同一个窗口，位置不变，并通知旧请求结束
-    s.popupWidth = s.popupHeight = 0;
+    s.popupMaxWidth = popupplacement::kDefaultMaxWidth;
+    s.popupMaxHeight = popupplacement::kDefaultMaxHeight;
     s.popupDismiss = PopupDismiss::Manual;
     popup.show(L"first", Language::English, anchor, false);
     HWND first = OwnPopupWindow();

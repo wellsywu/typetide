@@ -17,7 +17,7 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
   round-trip, popup placement clamping and header drag, and interface
   localization (language resolution, persistence, live settings refresh),
   popup streaming stability (fixed top edge, no flip, height cap), popup
-  resize and close mode (size limits, edge resize remembered and saved,
+  resize and close mode (fixed width / height limit, empty = auto, edge drags write back to the size setting,
   manual-close reuse, Esc system hotkey and its hook fallback), and dark check box / radio label rendering.
 - Start `scripts\mock-openai.ps1`, then run `scripts\test-e2e.ps1` and
   `scripts\test-e2e-wpf.ps1`. Both clipboard fallback and UI Automation paths

@@ -18,7 +18,6 @@ struct BehaviorSettingsView: View {
     @AppStorage(AppSettings.Keys.popupDismiss) private var popupDismissRaw = PopupDismiss.clickOutside.rawValue
     @AppStorage(AppSettings.Keys.popupMaxWidth) private var popupMaxWidth = Double(PopupSizeLimits.defaultMaxWidth)
     @AppStorage(AppSettings.Keys.popupMaxHeight) private var popupMaxHeight = Double(PopupSizeLimits.defaultMaxHeight)
-    @State private var popupSizeReset = false
     @State private var voiceChoices = AppSettings.speechVoices
     @State private var speechError: String?
     @State private var voiceListID = 0
@@ -96,36 +95,22 @@ struct BehaviorSettingsView: View {
                 }
                 SettingsNote(text: L10n.text("Keep open: the next translation reuses the open popup.", "常驻时，新的翻译会复用当前弹窗。"))
                 HStack {
-                    Text(L10n.text("Max size", "最大尺寸"))
+                    Text(L10n.text("Size", "尺寸"))
                     Spacer()
-                    TextField("", value: $popupMaxWidth, format: .number)
+                    TextField("", value: sizeBinding($popupMaxWidth, minimum: PopupSizeLimits.minWidth),
+                              format: .number, prompt: Text(L10n.text("Auto", "自动")))
                         .frame(width: 70)
                         .multilineTextAlignment(.trailing)
-                        .onChange(of: popupMaxWidth) { _, value in
-                            let fixed = Self.clampLimit(value, minimum: PopupSizeLimits.minWidth,
-                                                        fallback: PopupSizeLimits.defaultMaxWidth)
-                            if fixed != value { popupMaxWidth = fixed }
-                        }
                     Text("×")
-                    TextField("", value: $popupMaxHeight, format: .number)
+                    TextField("", value: sizeBinding($popupMaxHeight, minimum: PopupSizeLimits.minHeight),
+                              format: .number, prompt: Text(L10n.text("No limit", "不限")))
                         .frame(width: 70)
                         .multilineTextAlignment(.trailing)
-                        .onChange(of: popupMaxHeight) { _, value in
-                            let fixed = Self.clampLimit(value, minimum: PopupSizeLimits.minHeight,
-                                                        fallback: PopupSizeLimits.defaultMaxHeight)
-                            if fixed != value { popupMaxHeight = fixed }
-                        }
                     Text(L10n.text("pt", "点"))
                         .foregroundStyle(.secondary)
                 }
-                Button(L10n.text("Reset to auto size", "恢复自动大小")) {
-                    AppSettings.popupManualSize = nil
-                    popupSizeReset = true
-                }
-                SettingsNote(text: popupSizeReset
-                             ? L10n.text("The next popup sizes itself to its content again.", "下一个弹窗将重新按内容自动调整大小。")
-                             : L10n.text("Grows with the text up to this size. Drag the left, right or bottom edge to set your own size; it's remembered.",
-                                         "弹窗随内容变大，不超过此尺寸；拖动左、右、下边缘可自定义大小，并会记住。"))
+                SettingsNote(text: L10n.text("Width is fixed; height grows with the text up to the limit, then scrolls. Leave empty for automatic: default width, no height limit. Dragging the popup's edges updates these values.",
+                                             "宽度固定；高度随内容增长，到上限后滚动。留空为自动：默认宽度，高度不限。拖动弹窗边缘会同步更新这两个值。"))
             } header: {
                 SettingsSectionHeader(symbol: "macwindow", color: .indigo,
                                       title: L10n.text("Popup", "弹窗"), subtitle: L10n.text("Size and how it closes", "尺寸与关闭方式"))
@@ -133,16 +118,23 @@ struct BehaviorSettingsView: View {
         }
         .settingsPage(L10n.text("Behavior", "行为"))
         .onAppear {
+            AppSettings.migrateLegacyPopupSize()
             // 用户可能刚下载了新语音：重新枚举并刷新下拉框
             SpeechService.shared.refreshVoices()
             voiceListID += 1
         }
     }
 
-    /// 输入的最大宽/高：非正数回落默认值，其余夹进 [最小, 1200]
-    static func clampLimit(_ value: Double, minimum: CGFloat, fallback: CGFloat) -> Double {
-        guard value > 0 else { return Double(fallback) }
-        return min(max(value, Double(minimum)), Double(PopupSizeLimits.limitMax))
+    /// 输入的宽/高：留空或非正数存 0（自动 / 不限），其余夹进 [最小, limitMax]
+    static func clampLimit(_ value: Double?, minimum: CGFloat) -> Double {
+        guard let value, let size = PopupSizeLimits.sanitize(value, minimum: minimum) else { return 0 }
+        return Double(size)
+    }
+
+    /// 存储里 0 = 自动；输入框里显示为空
+    private func sizeBinding(_ stored: Binding<Double>, minimum: CGFloat) -> Binding<Double?> {
+        Binding(get: { stored.wrappedValue > 0 ? stored.wrappedValue : nil },
+                set: { stored.wrappedValue = Self.clampLimit($0, minimum: minimum) })
     }
 
     private func voicePicker(title: String, language: Language) -> some View {
