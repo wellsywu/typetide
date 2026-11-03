@@ -2,6 +2,7 @@
 #include "Clipboard.h"
 #include "Keyboard.h"
 #include "LocalDiagnostics.h"
+#include "Logger.h"
 #include "Util.h"
 #include <thread>
 
@@ -120,6 +121,10 @@ void replaceWorker(const std::wstring& text, bool selectAll) {
     }
 
     clipboard::Restore(saved);
+    if (delayed && !ctx.rendered)
+        applog::Warn("replace", "paste not consumed by the target within 2s len=%zu", text.size());
+    else
+        applog::Info("replace", "done len=%zu delayed=%d", text.size(), delayed ? 1 : 0);
     diagnostics::Record("replacement", delayed && !ctx.rendered ? "failure" : "success",
                         {}, {}, delayed && !ctx.rendered ? "pasteNotConsumed" : "",
                         -1, (int)(GetTickCount() - started), (int)text.size());

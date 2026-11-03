@@ -4,6 +4,7 @@
 //
 #pragma once
 #include <windows.h>
+#include "Elevation.h"
 #include "Language.h"
 #include "SelectionCapture.h"
 #include "Translator.h"
@@ -27,6 +28,7 @@ constexpr UINT WM_APP_REWRITE_CAPTURED = WM_APP + 9;// 同上
 constexpr UINT WM_APP_TTS_EVENT = WM_APP + 10;      // SAPI 朗读事件通知
 constexpr UINT WM_APP_SPEAK_CAPTURED = WM_APP + 11; // wParam=1 前台是终端；lParam=capture::Capture*（可空；接收方释放）
 constexpr UINT WM_APP_EXPLAIN_CAPTURED = WM_APP + 12;// lParam=capture::Capture*（可空；接收方释放）
+constexpr UINT WM_APP_ELEVATE_RESULT = WM_APP + 13; // wParam=LaunchSelfElevated 的错误码（0 = 新实例已启动）
 
 constexpr wchar_t kAppWindowClass[] = L"TypeTideApp";
 
@@ -93,6 +95,12 @@ private:
     void setupSelectionTrigger();
     bool foregroundAppSkipped() const;
     void showErrorPopup(const std::wstring& original, Language target, RECT anchor, const std::wstring& error);
+    /// 前台是更高权限（管理员）程序：记日志 + 弹专门提示（含"以管理员身份重启"），返回 true = 已拦截。
+    /// UIPI 下 UIA 与合成按键注定失败，不再走注定空等的剪贴板兜底。
+    bool blockedByElevation(const elevation::Target& fg, const char* action);
+    void showElevationPopup(const elevation::Target& fg);
+    /// 以管理员身份重启（UAC 在工作线程等待，结果经 WM_APP_ELEVATE_RESULT 回来）
+    void restartElevated();
     void quit();
 
     HWND hwnd_ = nullptr;
@@ -109,4 +117,5 @@ private:
     bool explainShortcutRegistered_ = false;
     bool shortcutsReady_ = false;
     UINT taskbarCreatedMsg_ = 0;   // explorer 重启后重挂托盘图标
+    bool restartingElevated_ = false;
 };

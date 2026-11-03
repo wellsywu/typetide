@@ -199,7 +199,9 @@ windows\scripts\build-dev.ps1   # → windows/build/TypeTide.exe，并跑 --self
 
 ## 🔧 常见问题
 
-- **提示 "Couldn't read selected text"** → 两种取词方式都没拿到文字：UI Automation 读不到选区，模拟 Ctrl+C 也没让剪贴板变化。常见原因：其实没选中（焦点已经移走）；目标程序**以管理员身份运行**（普通权限的 TypeTide 无法向它发按键、读选区）；在终端、Vim、远程桌面等环境里 Ctrl+C 不是"复制"；或者应用复制太慢。在接管鼠标的终端程序里（例如 Claude Code 命令行），高亮是程序自己画的，终端本身没有选区，请**按住 Shift 拖动**来选中。先看同一处 Alt+D 是否也失败；Windows 上设置 `TYPETIDE_DEBUG=1` 后重启，可在 `debug.log` 里看到取词细节。
+- **提示 "Couldn't read selected text"** → 两种取词方式都没拿到文字：UI Automation 读不到选区，模拟 Ctrl+C 也没让剪贴板变化。常见原因：其实没选中（焦点已经移走）；目标程序**以管理员身份运行**（普通权限的 TypeTide 无法向它发按键、读选区）；在终端、Vim、远程桌面等环境里 Ctrl+C 不是"复制"；或者应用复制太慢。在接管鼠标的终端程序里（例如 Claude Code 命令行），高亮是程序自己画的，终端本身没有选区，请**按住 Shift 拖动**来选中。先看同一处 Alt+D 是否也失败；Windows 上运行日志（见下）会记录每次取词，设置 `TYPETIDE_DEBUG=1` 后还能看到 UI Automation 细节。
+- **提示“……正以管理员身份运行”（Windows）** → Windows 不允许普通权限程序读取或输入到管理员程序。在弹窗（或托盘菜单）中点 **以管理员身份重启**，在 UAC 中确认后由管理员实例接手；退出前一直保持管理员身份，开机自启仍以普通权限启动。
+- **日志（Windows）** → `TypeTide.exe` 所在目录下的 `log\typetide-YYYYMMDD-HHMMSS.log`（以第一条记录的时间命名；安装目录不可写时退回 `%LOCALAPPDATA%\TypeTide\log`）。记录取词、模型错误、快捷键与钩子失败和崩溃，不记录选中文字、译文和密钥。堆损坏类崩溃绕过 TypeTide 自己的 dump；以管理员身份运行一次 `windows\scripts\enable-crash-dumps.ps1`，完整 dump 会写到 `%LOCALAPPDATA%\CrashDumps`。
 - **快捷键没反应** → macOS：确认辅助功能已授权（设置 → General 显示 *Granted*）且菜单栏里 TypeTide 处于开启状态。Windows：可能有其他应用占用了该热键——在**设置 → Shortcuts** 里换一个。
 - **没有译文** → Ollama：`ollama serve` 在运行吗？模型装了吗？（配置的模型没装时 TypeTide 会自动换成已装的。）OpenAI：检查 base URL / key / 模型名。
 - **qwen3 之类的模型翻译特别慢** → TypeTide 已为 Ollama 模型自动关闭隐藏「思考」；如果还是慢，可能是模型对你的硬件太大了——在**设置 → Backend** 的下拉框里换个小的。

@@ -68,6 +68,7 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     original_ = original;
     translation_.clear();
     error_.clear();
+    retryLabel_.clear();
     loading_ = true;
     copiedFlash_ = false;
     finished_ = false;
@@ -384,7 +385,18 @@ void PopupWindow::layoutAndResize() {
     rcSwitch_ = {};
     if (!error_.empty() && onRetry) {
         rcCopy_ = rcReplace_ = RECT{};
-        rcRetry_ = {width - padX - px(76), btnY, width - padX, btnY + btnH};
+        // 按钮宽度随文字（例如"以管理员身份重启"比"重试"长）
+        int retryW = px(76);
+        if (HDC mdc = GetDC(hwnd_)) {
+            HFONT prev = (HFONT)SelectObject(mdc, fontSmall_);
+            SIZE sz{};
+            const wchar_t* label = retryText();
+            if (GetTextExtentPoint32W(mdc, label, (int)wcslen(label), &sz))
+                retryW = std::min(std::max(retryW, (int)sz.cx + px(28)), width - padX * 2);
+            SelectObject(mdc, prev);
+            ReleaseDC(hwnd_, mdc);
+        }
+        rcRetry_ = {width - padX - retryW, btnY, width - padX, btnY + btnH};
         if (showSwitch())
             rcSwitch_ = {rcRetry_.left - px(10) - px(96), btnY, rcRetry_.left - px(10), btnY + btnH};
     } else if (hasButtons) {
@@ -602,7 +614,11 @@ void PopupWindow::paint(HDC dc) {
         if (replaceVisible()) drawButton(rcReplace_, i18n::Text(L"Replace", L"替换"), true, hover_ == Region::Replace);
     }
     if (!error_.empty() && onRetry)
-        drawButton(rcRetry_, i18n::Text(L"Retry", L"重试"), true, hover_ == Region::Retry);
+        drawButton(rcRetry_, retryText(), true, hover_ == Region::Retry);
+}
+
+const wchar_t* PopupWindow::retryText() const {
+    return retryLabel_.empty() ? i18n::Text(L"Retry", L"重试") : retryLabel_.c_str();
 }
 
 PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
@@ -844,7 +860,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (onReplace) onReplace();
             return 0;
         case Region::Retry:
-            if (onRetry) onRetry();
+            // 先拷贝再调用：回调里可能重设 onRetry（弹窗复用 / 错误提示）
+            if (auto retry = onRetry) retry();
             return 0;
         case Region::Switch: {
             // 先拷贝再调用：回调内部会重设 onExplain / onShowTranslation，

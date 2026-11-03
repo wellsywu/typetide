@@ -11,6 +11,7 @@ enum MenuId : UINT {
     kMenuRewriteHint,
     kMenuSpeakHint,
     kMenuSettings,
+    kMenuRestartElevated,
     kMenuQuit,
 };
 
@@ -38,7 +39,7 @@ void TrayIcon::add(HWND owner, UINT callbackMessage) {
                                    IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
                                    GetSystemMetrics(SM_CYSMICON), 0);
     if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(nid_.szTip, L"TypeTide");
+    wcscpy_s(nid_.szTip, elevated_ ? i18n::Text(L"TypeTide (administrator)", L"TypeTide（管理员）") : L"TypeTide");
     added_ = Shell_NotifyIconW(NIM_ADD, &nid_);
     nid_.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &nid_);
@@ -74,6 +75,9 @@ void TrayIcon::showMenu(HWND owner) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING, kMenuSettings, i18n::Text(L"Settings…", L"设置…"));
+    if (!elevated_ && onRestartElevated)
+        AppendMenuW(menu, MF_STRING, kMenuRestartElevated,
+                    i18n::Text(L"Restart as Administrator", L"以管理员身份重启"));
     AppendMenuW(menu, MF_STRING, kMenuQuit, i18n::Text(L"Quit TypeTide", L"退出 TypeTide"));
 
     POINT pt{};
@@ -92,6 +96,9 @@ void TrayIcon::showMenu(HWND owner) {
         break;
     case kMenuSettings:
         if (onOpenSettings) onOpenSettings();
+        break;
+    case kMenuRestartElevated:
+        if (onRestartElevated) onRestartElevated();
         break;
     case kMenuQuit:
         if (onQuit) onQuit();

@@ -68,6 +68,8 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 - `src/SettingsWindow.*` — native settings dialog (tabs: General, Backend, Explain, Language, Shortcuts, Behavior, About); General → Interface language switches the UI live.
 - `src/Localization.h` — UI language (`system` / `en` / `zh-CN`, saved as `uiLanguage`, independent of translation languages); `i18n::Text(english, chinese)` literal pairs with English fallback, atomic snapshot safe for workers.
 - `src/Settings.*` — JSON settings at `%APPDATA%\TypeTide\settings.json`.
+- `src/Logger.*` — run log `<exe dir>\log\typetide-YYYYMMDD-HHMMSS.log` (named after its first record; falls back to `%LOCALAPPDATA%\TypeTide\log` when the exe dir isn't writable; 5 MB roll, keep 20; `TYPETIDE_LOG_DIR` overrides). INFO+ always, DEBUG (`util::Log`) only with `TYPETIDE_DEBUG`. Never log selected text, translations or keys. Crash path uses `WriteFatalRaw` (no lock, no heap).
+- `src/Elevation.*` — UIPI guard: `ForegroundTarget()` compares the foreground process integrity level with ours; capture entry points stop before UIA/clipboard and show the "running as administrator" popup with **Restart as Administrator** (`ShellExecuteEx runas` on a worker, `--elevated-restart` waits for the old instance's mutex).
 - `src/TrayIcon.*`, `src/Hotkeys.*`, `src/LaunchAtLogin.*` (HKCU Run key), `src/UpdateChecker.*`.
 
 ### Conventions & gotchas
@@ -75,7 +77,8 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 - New self-tests live in `windows/tests/` (mirrors `src/`, linked into `--selftest`).
 - All UI on the main thread, and the main thread NEVER sleeps (a stalled message loop gets WH_*_LL hooks silently removed). Waiting work (clipboard-fallback capture, paste replace, HTTP) lives on worker threads posting `WM_APP_*` messages with heap payloads (receiver frees).
 - Workers must not read `Settings::shared()` — snapshot config on the main thread and pass it in (see `BackendConfig` in Translator.cpp, `FetchInstalledAsync`).
-- Paste replace uses clipboard delayed rendering (WM_RENDERFORMAT = "target consumed the paste"); settings saves are atomic (tmp+rename); crashes dump minidumps to `%APPDATA%\TypeTide\crashes`.
+- Paste replace uses clipboard delayed rendering (WM_RENDERFORMAT = "target consumed the paste"); settings saves are atomic (tmp+rename); crashes dump minidumps to `%APPDATA%\TypeTide\crashes` (fail-fast/heap corruption skip that filter — VEH logs a FATAL line; `scripts/enable-crash-dumps.ps1` turns on WER full dumps).
+- Single instance: a normal instance started next to an elevated one gets `ERROR_ALREADY_EXISTS` (measured); `ERROR_ACCESS_DENIED` is still treated as "already running" defensively. Its "open Settings" message is dropped by UIPI unless the elevated main window allows it — so it allows `WM_APP_TRAY`, `WM_APP_OPEN_SETTINGS` and `TaskbarCreated` through UIPI (`ChangeWindowMessageFilterEx`).
 - `RegisterHotKey` fails if another app owns the combo — surface it, don't crash.
 - Keep feature parity with macOS where it makes sense; follow Windows conventions where they differ (tray vs menu bar, Alt vs ⌥, registry Run key vs SMAppService).
 

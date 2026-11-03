@@ -48,6 +48,18 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
   Confirm Copy, Replace, Escape/click-outside cancellation, and Ctrl+Z undo.
   Repeat Escape with an app running as administrator in front: the popup
   still closes in both close modes.
+- Administrator target (normal TypeTide, elevated Notepad in front): each
+  shortcut shows the "running as administrator" popup at once (no 400 ms wait,
+  no "No selection"). **Restart as Administrator** → UAC → the old instance
+  exits and the elevated one takes over (tray tip says administrator, menu has
+  no restart item); shortcuts now work in the elevated app. Cancel UAC: the
+  normal instance keeps running. With the elevated instance running, starting
+  a normal one opens Settings in the elevated one and exits (no second tray
+  icon). Restart Explorer: the elevated tray icon returns.
+- Run log: `windows\build\log\typetide-YYYYMMDD-HHMMSS.log` exists after
+  launch, named after its first line; it records captures, failures and quit,
+  and contains no selected text, translation or key. A read-only install
+  folder falls back to `%LOCALAPPDATA%\TypeTide\log`.
 - Switch Windows between light and dark mode while Settings is open. Navigation,
   fields, labels, popup, and title bar remain legible and update without restart.
 - Verify Ollama model discovery, missing-model auto-selection, preload, and a
@@ -73,5 +85,18 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
   and smoke-test the portable zip. No admin prompt is expected.
 
 Record Windows version, architecture, DPI/scaling, backend/model, and the exact
-failed row for every issue. Attach `%APPDATA%\TypeTide\crashes` minidumps when
-present; never attach settings or diagnostic data without reviewing it first.
+failed row for every issue. Attach the run log (`log\` next to the exe) and
+`%APPDATA%\TypeTide\crashes` minidumps when present; never attach settings or
+diagnostic data without reviewing it first.
+
+### Crash investigation
+
+Heap corruption (`0xc0000374`) and other fail-fast crashes skip TypeTide's own
+dump writer (a FATAL log line is still attempted). To catch them:
+
+1. `windows\scripts\enable-crash-dumps.ps1` once from an elevated PowerShell →
+   full dumps in `%LOCALAPPDATA%\CrashDumps` (`-Disable` removes it).
+2. To stop at the corrupting write instead of the later victim, enable
+   PageHeap (Debugging Tools for Windows): `gflags /p /enable TypeTide.exe /full`,
+   reproduce, then `gflags /p /disable TypeTide.exe`.
+3. WinDbg: `!analyze -v`, `!heap -p -a <address>`.

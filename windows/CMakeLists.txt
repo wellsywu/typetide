@@ -8,6 +8,8 @@ add_executable(TypeTide WIN32
     src/main.cpp
     src/App.cpp
     src/Log.cpp
+    src/Logger.cpp
+    src/Elevation.cpp
     src/LocalDiagnostics.cpp
     src/Json.cpp
     src/Language.cpp
@@ -39,6 +41,8 @@ add_executable(TypeTide WIN32
     tests/LocalizationSelfTests.cpp
     tests/SettingsLocalizationSelfTests.cpp
     tests/ThemedButtonSelfTests.cpp
+    tests/LoggerSelfTests.cpp
+    tests/ElevationSelfTests.cpp
     src/TypeTide.rc
     src/TypeTide.manifest
 )

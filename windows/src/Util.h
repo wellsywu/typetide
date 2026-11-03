@@ -60,7 +60,7 @@ inline std::wstring AppDataDir() {
     return dir;
 }
 
-/// 调试日志：TYPETIDE_DEBUG=1 时追加写 %data%\debug.log（含毫秒时间戳）
+/// 调试日志：TYPETIDE_DEBUG=1 时以 DEBUG 级别写入运行日志（见 Logger.h）
 void Log(const char* fmt, ...);
 
 } // namespace util

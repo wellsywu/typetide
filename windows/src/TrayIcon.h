@@ -17,14 +17,18 @@ public:
     void showMenu(HWND owner);
 
     void setUpdateAvailable(bool available) { updateAvailable_ = available; }
+    /// 已提权：提示文字加"（管理员）"，菜单不再显示"以管理员身份重启"。在 add 之前设置。
+    void setElevated(bool elevated) { elevated_ = elevated; }
 
     std::function<void()> onToggleEnabled;
     std::function<void()> onOpenSettings;
     std::function<void()> onOpenReleases;
     std::function<void()> onQuit;
+    std::function<void()> onRestartElevated;
 
 private:
     NOTIFYICONDATAW nid_{};
     bool added_ = false;
     bool updateAvailable_ = false;
+    bool elevated_ = false;
 };

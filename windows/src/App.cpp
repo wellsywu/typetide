@@ -2,6 +2,7 @@
 #include "Localization.h"
 #include "Hooks.h"
 #include "LocalDiagnostics.h"
+#include "Logger.h"
 #include "OllamaModels.h"
 #include "PopupWindow.h"
 #include "SelectionIcon.h"
@@ -33,6 +34,16 @@ bool foregroundIsTerminal() {
     HWND fg = GetForegroundWindow();
     if (!fg || !GetClassNameW(fg, cls, (int)std::size(cls))) return false;
     return wcscmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0 || wcscmp(cls, L"ConsoleWindowClass") == 0;
+}
+
+/// 日志里的前台程序名（读不到为 "?"）
+std::string appName(const elevation::Target& t) {
+    return t.exe.empty() ? std::string("?") : util::Narrow(t.exe);
+}
+
+/// 错误信息写日志前截断（可能带服务端响应体）
+std::string clip(const std::wstring& text) {
+    return util::Narrow(text.size() > 200 ? text.substr(0, 200) + L"..." : text);
 }
 
 /// 弹窗关闭 / 改目标语言时只停弹窗发起的朗读，快捷键朗读不受影响
@@ -79,9 +90,16 @@ bool App::init(HINSTANCE inst) {
     tray_.onOpenSettings = [this] { openSettings(); };
     tray_.onOpenReleases = [] { updatechecker::OpenReleasesPage(); };
     tray_.onQuit = [this] { quit(); };
+    tray_.onRestartElevated = [this] { restartElevated(); };
+    tray_.setElevated(elevation::SelfIsElevated());
     tray_.add(hwnd_, WM_APP_TRAY);
     // explorer.exe 重启后托盘图标会消失，收到 TaskbarCreated 时重挂
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
+    // 以管理员身份运行时，UIPI 会挡掉普通权限进程发来的消息：放行托盘回调、TaskbarCreated
+    // 与再次启动的实例发来的"打开设置"
+    ChangeWindowMessageFilterEx(hwnd_, WM_APP_TRAY, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, WM_APP_OPEN_SETTINGS, MSGFLT_ALLOW, nullptr);
+    if (taskbarCreatedMsg_) ChangeWindowMessageFilterEx(hwnd_, taskbarCreatedMsg_, MSGFLT_ALLOW, nullptr);
 
     speech::Service& speaker = speech::Service::shared();
     speaker.init(hwnd_, WM_APP_TTS_EVENT);
@@ -128,6 +146,7 @@ void App::applyEnabledState() {
 
     if (s.hasDuplicateShortcuts()) {
         diagnostics::Record("shortcutRegistration", "failure", {}, {}, "duplicate");
+        applog::Warn("shortcut", "duplicate shortcuts; none registered");
         if (!hotkeyWarningShown_) {
             hotkeyWarningShown_ = true;
             MessageBoxW(nullptr,
@@ -161,6 +180,8 @@ void App::applyEnabledState() {
         slot.registered = RegisterHotKey(hwnd_, slot.id, slot.hotkey.modifiers | MOD_NOREPEAT,
                                          slot.hotkey.vk) != FALSE;
         if (!slot.registered) {
+            applog::Warn("shortcut", "RegisterHotKey failed id=%d combo=%s error=%lu", slot.id,
+                         util::Narrow(slot.hotkey.displayString()).c_str(), GetLastError());
             allRegistered = false;
             if (!unavailable.empty()) unavailable += L"\n";
             unavailable += std::wstring(slot.label) + L": " + slot.hotkey.displayString();
@@ -204,6 +225,7 @@ void App::openSettings() {
 }
 
 void App::quit() {
+    applog::Info("app", "quit");
     PopupWindow::shared().close();
     SelectionIcon::shared().hide();
     SelectionMonitor::shared().stop();
@@ -278,20 +300,26 @@ void App::handleRead(std::optional<Language> targetOverride) {
     const Settings& s = Settings::shared();
     util::Log("handleRead enabled=%d", s.enabled);
     if (!s.enabled || foregroundAppSkipped()) return;
+    const elevation::Target fg = elevation::ForegroundTarget();
+    if (blockedByElevation(fg, "read")) return;
+    const std::string app = appName(fg);
 
     // UIA 快路径在主线程（无睡眠）；拿不到再去工作线程走剪贴板兜底
     // （兜底要等最多 400ms，主线程睡了低级钩子会被系统摘掉）
     if (auto cap = capture::UIAReadSelection()) {
         diagnostics::Record("selectionCapture", "success", {}, "uia", {}, -1, -1,
                             (int)cap->text.size());
+        applog::Info("capture", "read: uia ok len=%zu app=%s", cap->text.size(), app.c_str());
         presentRead(*cap, targetOverride);
         return;
     }
     HWND hwnd = hwnd_;
-    std::thread([hwnd, targetOverride] {
+    std::thread([hwnd, targetOverride, app] {
+        applog::Info("capture", "uia miss, trying clipboard fallback app=%s", app.c_str());
         auto copied = capture::ClipboardFallbackCopy();
         capture::Capture* cap = nullptr;
         if (copied) {
+            applog::Info("capture", "clipboard fallback ok len=%zu app=%s", copied->size(), app.c_str());
             diagnostics::Record("selectionCapture", "success", {}, "clipboardFallback", {}, -1, -1,
                                 (int)copied->size());
             cap = new capture::Capture;
@@ -299,7 +327,10 @@ void App::handleRead(std::optional<Language> targetOverride) {
             cap->anchor = capture::CursorAnchor();
             cap->hasAnchor = true;
         }
-        else diagnostics::Record("selectionCapture", "failure");
+        else {
+            applog::Warn("capture", "clipboard fallback failed app=%s", app.c_str());
+            diagnostics::Record("selectionCapture", "failure");
+        }
         if (!PostMessageW(hwnd, WM_APP_READ_CAPTURED,
                           targetOverride ? (WPARAM)((int)*targetOverride + 1) : 0, (LPARAM)cap)) delete cap;
     }).detach();
@@ -442,19 +473,25 @@ void App::startRequest(const TranslationRequest& req) {
 void App::handleRewrite(std::optional<Language> targetOverride) {
     const Settings& s = Settings::shared();
     if (!s.enabled || foregroundAppSkipped()) return;
+    const elevation::Target fg = elevation::ForegroundTarget();
+    if (blockedByElevation(fg, "rewrite")) return;
+    const std::string app = appName(fg);
 
     // 与 handleRead 同理：UIA 主线程快路径，剪贴板兜底进工作线程
     if (auto cap = capture::UIACaptureForRewrite()) {
         diagnostics::Record("selectionCapture", "success", {}, "uia", {}, -1, -1,
                             (int)cap->text.size());
+        applog::Info("capture", "rewrite: uia ok len=%zu app=%s", cap->text.size(), app.c_str());
         proceedRewrite(*cap, targetOverride);
         return;
     }
     HWND hwnd = hwnd_;
-    std::thread([hwnd, targetOverride] {
+    std::thread([hwnd, targetOverride, app] {
+        applog::Info("capture", "uia miss, trying clipboard fallback app=%s", app.c_str());
         auto copied = capture::ClipboardFallbackCopy();
         capture::Capture* cap = nullptr;
         if (copied) {
+            applog::Info("capture", "clipboard fallback ok len=%zu app=%s", copied->size(), app.c_str());
             diagnostics::Record("selectionCapture", "success", {}, "clipboardFallback", {}, -1, -1,
                                 (int)copied->size());
             cap = new capture::Capture;
@@ -462,7 +499,10 @@ void App::handleRewrite(std::optional<Language> targetOverride) {
             cap->anchor = capture::CursorAnchor();
             cap->hasAnchor = true;
         }
-        else diagnostics::Record("selectionCapture", "failure");
+        else {
+            applog::Warn("capture", "clipboard fallback failed app=%s", app.c_str());
+            diagnostics::Record("selectionCapture", "failure");
+        }
         if (!PostMessageW(hwnd, WM_APP_REWRITE_CAPTURED,
                           targetOverride ? (WPARAM)((int)*targetOverride + 1) : 0, (LPARAM)cap)) delete cap;
     }).detach();
@@ -557,17 +597,23 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
 void App::handleExplain() {
     const Settings& s = Settings::shared();
     if (!s.enabled || foregroundAppSkipped()) return;
+    const elevation::Target fg = elevation::ForegroundTarget();
+    if (blockedByElevation(fg, "explain")) return;
+    const std::string app = appName(fg);
     // 取词与 handleRead 相同：UIA 主线程快路径，剪贴板兜底进工作线程
     if (auto cap = capture::UIAReadSelection()) {
         diagnostics::Record("selectionCapture", "success", {}, "uia", {}, -1, -1, (int)cap->text.size());
+        applog::Info("capture", "explain: uia ok len=%zu app=%s", cap->text.size(), app.c_str());
         presentExplain(*cap);
         return;
     }
     HWND hwnd = hwnd_;
-    std::thread([hwnd] {
+    std::thread([hwnd, app] {
+        applog::Info("capture", "uia miss, trying clipboard fallback app=%s", app.c_str());
         auto copied = capture::ClipboardFallbackCopy();
         capture::Capture* cap = nullptr;
         if (copied) {
+            applog::Info("capture", "clipboard fallback ok len=%zu app=%s", copied->size(), app.c_str());
             diagnostics::Record("selectionCapture", "success", {}, "clipboardFallback", {}, -1, -1,
                                 (int)copied->size());
             cap = new capture::Capture;
@@ -575,6 +621,7 @@ void App::handleExplain() {
             cap->anchor = capture::CursorAnchor();
             cap->hasAnchor = true;
         } else {
+            applog::Warn("capture", "clipboard fallback failed app=%s", app.c_str());
             diagnostics::Record("selectionCapture", "failure");
         }
         if (!PostMessageW(hwnd, WM_APP_EXPLAIN_CAPTURED, 0, (LPARAM)cap)) delete cap;
@@ -603,21 +650,27 @@ void App::handleSpeak() {
         return;
     }
     if (foregroundAppSkipped()) return;
+    const elevation::Target fg = elevation::ForegroundTarget();
+    if (blockedByElevation(fg, "speak")) return;
+    const std::string app = appName(fg);
 
     // 取词与 handleRead 相同：UIA 主线程快路径，剪贴板兜底进工作线程
     if (auto cap = capture::UIAReadSelection()) {
         diagnostics::Record("selectionCapture", "success", {}, "uia", {}, -1, -1,
                             (int)cap->text.size());
+        applog::Info("capture", "speak: uia ok len=%zu app=%s", cap->text.size(), app.c_str());
         speakCaptured(*cap);
         return;
     }
     HWND hwnd = hwnd_;
     // 按键当下判断：失败时终端需要专门的提示（见 WM_APP_SPEAK_CAPTURED）
     const bool terminal = foregroundIsTerminal();
-    std::thread([hwnd, terminal] {
+    std::thread([hwnd, terminal, app] {
+        applog::Info("capture", "uia miss, trying clipboard fallback app=%s", app.c_str());
         auto copied = capture::ClipboardFallbackCopy();
         capture::Capture* cap = nullptr;
         if (copied) {
+            applog::Info("capture", "clipboard fallback ok len=%zu app=%s", copied->size(), app.c_str());
             diagnostics::Record("selectionCapture", "success", {}, "clipboardFallback", {}, -1, -1,
                                 (int)copied->size());
             cap = new capture::Capture;
@@ -625,7 +678,10 @@ void App::handleSpeak() {
             cap->anchor = capture::CursorAnchor();
             cap->hasAnchor = true;
         }
-        else diagnostics::Record("selectionCapture", "failure", {}, {}, terminal ? "terminal" : "");
+        else {
+            applog::Warn("capture", "clipboard fallback failed app=%s terminal=%d", app.c_str(), terminal ? 1 : 0);
+            diagnostics::Record("selectionCapture", "failure", {}, {}, terminal ? "terminal" : "");
+        }
         if (!PostMessageW(hwnd, WM_APP_SPEAK_CAPTURED, terminal ? 1 : 0, (LPARAM)cap)) delete cap;
     }).detach();
 }
@@ -635,6 +691,7 @@ void App::speakCaptured(const capture::Capture& cap) {
     const std::optional<Language> language = lang::Detect(cap.text);
     std::wstring error;
     if (!speech::Service::shared().speak(cap.text, language, speech::Source::Shortcut, &error)) {
+        applog::Warn("speech", "speak failed: %s", clip(error).c_str());
         RECT anchor = cap.hasAnchor ? cap.anchor : capture::CursorAnchor();
         showErrorPopup(cap.text.substr(0, 80), language.value_or(Settings::shared().nativeLanguage),
                        anchor, error);
@@ -668,6 +725,67 @@ void App::showErrorPopup(const std::wstring& original, Language target, RECT anc
     popup.setError(error);
 }
 
+// ---------- 管理员权限的目标程序 ----------
+
+bool App::blockedByElevation(const elevation::Target& fg, const char* action) {
+    if (fg.access == elevation::TargetAccess::Allowed) return false;
+    applog::Warn("elevation", "%s blocked: app=%s pid=%lu target=%s self=%s%s error=%lu", action,
+                 appName(fg).c_str(), fg.pid, fg.rid ? elevation::RidName(*fg.rid) : "unreadable",
+                 elevation::RidName(elevation::SelfIntegrityRid()),
+                 fg.access == elevation::TargetAccess::BlockedPresumed ? " (presumed)" : "", fg.error);
+    diagnostics::Record("selectionCapture", "failure", {}, {}, "elevatedTarget");
+    showElevationPopup(fg);
+    return true;
+}
+
+void App::showElevationPopup(const elevation::Target& fg) {
+    const bool canElevate = !elevation::SelfIsElevated();
+    const bool presumed = fg.access == elevation::TargetAccess::BlockedPresumed;
+    std::wstring message = fg.exe.empty() ? std::wstring(i18n::Text(L"The app", L"目标程序"))
+                                          : L"\u201C" + fg.exe + L"\u201D";
+    if (!canElevate)
+        message += i18n::Text(L" runs with higher privileges than TypeTide. ", L" 的权限高于 TypeTide，");
+    else if (presumed)
+        message += i18n::Text(L" seems to run as administrator. ", L" 可能正以管理员身份运行，");
+    else
+        message += i18n::Text(L" is running as administrator. ", L" 正以管理员身份运行，");
+    message += i18n::Text(L"Windows doesn't let a normal app read its selected text or type into it.",
+                          L"Windows 不允许普通权限的程序读取它的选中文字或向它输入。");
+    if (canElevate)
+        message += i18n::Text(L" Restart TypeTide as administrator to use it there.",
+                              L"以管理员身份重启 TypeTide 后即可在其中使用。");
+
+    PopupWindow& popup = PopupWindow::shared();
+    popup.show(i18n::Text(L"Administrator app", L"管理员程序"), Settings::shared().nativeLanguage,
+               capture::CursorAnchor(), /*showReplace=*/false);
+    popup.onReplace = nullptr;
+    popup.onRetarget = nullptr;
+    popup.onRetry = nullptr;
+    popup.onSpeak = nullptr;
+    popup.onClosed = nullptr;
+    popup.onExplain = nullptr;
+    popup.onShowTranslation = nullptr;
+    if (canElevate) {
+        popup.setRetryLabel(i18n::Text(L"Restart as Administrator", L"以管理员身份重启"));
+        popup.onRetry = [this] { restartElevated(); };
+    }
+    popup.setError(message);
+}
+
+void App::restartElevated() {
+    if (restartingElevated_) return;
+    restartingElevated_ = true;
+    applog::Info("elevation", "restart as administrator requested");
+    // UAC 窗口由 consent.exe 弹出：允许它到前台（用户刚点的是不激活的弹窗 / 托盘）
+    AllowSetForegroundWindow(ASFW_ANY);
+    HWND hwnd = hwnd_;
+    // ShellExecuteEx("runas") 会阻塞到用户在 UAC 中做出选择，主线程不能等
+    std::thread([hwnd] {
+        const DWORD error = elevation::LaunchSelfElevated(elevation::kRestartArg);
+        PostMessageW(hwnd, WM_APP_ELEVATE_RESULT, (WPARAM)error, 0);
+    }).detach();
+}
+
 // ---------- 消息处理 ----------
 
 LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
@@ -698,6 +816,8 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_APP_TR_DONE: {
         auto* done = (DoneMsg*)lp;
+        if (!done->ok)
+            applog::Warn("translate", "request %llu failed: %s", (unsigned long long)wp, clip(done->error).c_str());
         if ((uint64_t)wp == currentReq_ && PopupWindow::shared().isVisible()) {
             if (!done->ok)
                 PopupWindow::shared().setError(done->error);
@@ -757,11 +877,31 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_APP_REWRITE_DONE: {
         auto* r = (RewriteResult*)lp;
+        if (!r->ok) applog::Warn("rewrite", "failed: %s", clip(r->error).c_str());
         if (r->ok)
             replacer::ReplaceAsync(std::move(r->text), r->isWholeField);
         else
             showErrorPopup(r->original, r->target, r->anchor, r->error);
         delete r;
+        return 0;
+    }
+
+    case WM_APP_ELEVATE_RESULT: {
+        const DWORD error = (DWORD)wp;
+        restartingElevated_ = false;
+        if (error == 0) {
+            applog::Info("elevation", "administrator instance launched; this instance exits");
+            quit();
+        } else if (error == ERROR_CANCELLED) {
+            applog::Info("elevation", "restart cancelled in UAC");
+        } else {
+            applog::Error("elevation", "restart as administrator failed error=%lu", error);
+            wchar_t text[160];
+            swprintf_s(text, i18n::Text(L"Couldn't restart TypeTide as administrator (error %lu).",
+                                        L"无法以管理员身份重启 TypeTide（错误 %lu）。"), error);
+            showErrorPopup(i18n::Text(L"Administrator app", L"管理员程序"), Settings::shared().nativeLanguage,
+                           capture::CursorAnchor(), text);
+        }
         return 0;
     }
 

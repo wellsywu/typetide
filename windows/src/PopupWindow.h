@@ -32,6 +32,8 @@ public:
     void setSpeaking(bool speaking);
     /// 按钮上方的一行提示（例如没有可用音色）；空串清除
     void setNotice(const std::wstring& notice);
+    /// 错误态主按钮的文字（默认"重试"；每次 show 恢复默认）。在 setError 之前设置。
+    void setRetryLabel(const std::wstring& label) { retryLabel_ = label; }
 
     void close();
     bool isVisible() const { return hwnd_ != nullptr; }
@@ -76,6 +78,7 @@ private:
     void installDismissMonitors();
     void removeDismissMonitors();
     void updateFonts();
+    const wchar_t* retryText() const;
 
     HWND hwnd_ = nullptr;
     RECT anchor_{};
@@ -96,6 +99,7 @@ private:
     std::wstring original_;
     std::wstring translation_;
     std::wstring error_;
+    std::wstring retryLabel_;  // 空 = "重试"
     bool loading_ = true;
     Language target_ = Language::English;
     bool copiedFlash_ = false;

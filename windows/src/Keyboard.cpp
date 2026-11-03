@@ -1,4 +1,5 @@
 #include "Keyboard.h"
+#include "Logger.h"
 #include "Util.h"
 #include <vector>
 
@@ -52,8 +53,8 @@ void SendCtrlCombo(WORD vk) {
 
     const UINT sent = SendInput((UINT)seq.size(), seq.data(), sizeof(INPUT));
     if (sent != seq.size())
-        util::Log("SendCtrlCombo vk=%u sent=%u/%zu error=%lu", vk, sent, seq.size(),
-                  GetLastError());
+        applog::Warn("input", "SendInput vk=%u sent=%u/%zu error=%lu", vk, sent, seq.size(),
+                     GetLastError());
 }
 
 } // namespace keyboard

@@ -1,4 +1,5 @@
 #include "Hooks.h"
+#include "Logger.h"
 #include <map>
 
 namespace hooks {
@@ -32,14 +33,18 @@ LRESULT CALLBACK keyProc(int code, WPARAM wParam, LPARAM lParam) {
 }
 
 void syncHooks() {
-    if (!g_mouse.empty() && !g_mouseHook)
+    if (!g_mouse.empty() && !g_mouseHook) {
         g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
+        if (!g_mouseHook) applog::Error("hooks", "WH_MOUSE_LL install failed error=%lu", GetLastError());
+    }
     if (g_mouse.empty() && g_mouseHook) {
         UnhookWindowsHookEx(g_mouseHook);
         g_mouseHook = nullptr;
     }
-    if (!g_key.empty() && !g_keyHook)
+    if (!g_key.empty() && !g_keyHook) {
         g_keyHook = SetWindowsHookExW(WH_KEYBOARD_LL, keyProc, GetModuleHandleW(nullptr), 0);
+        if (!g_keyHook) applog::Error("hooks", "WH_KEYBOARD_LL install failed error=%lu", GetLastError());
+    }
     if (g_key.empty() && g_keyHook) {
         UnhookWindowsHookEx(g_keyHook);
         g_keyHook = nullptr;
