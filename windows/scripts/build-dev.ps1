@@ -7,7 +7,8 @@
 # 之后换了代码页构建（或重新配置），前缀对不上，Ninja 记录不到头文件依赖，改头文件
 # 只重编部分 .obj，exe 混用新旧类布局而闪退。
 # 做法：构建期间固定 UTF-8（65001）；构建前用 cl 实测前缀并与 rules.ninja 比对，
-# 不一致就清掉 CMake 缓存重新配置（全量重建）。
+# 不一致就清掉 CMake 缓存重新配置（全量重建）；已有 .obj 没有头文件依赖记录
+# （在脚本外构建过）也全量重建。
 param(
     [switch]$Clean,      # 全量重建（--clean-first）
     [switch]$SkipTests,  # 跳过 --selftest
@@ -61,6 +62,25 @@ try {
             Write-Warning "windows\build was configured under another code page (header dependencies would be lost); reconfiguring from scratch."
             Remove-Item -Recurse -Force (Join-Path $build "CMakeFiles")
             Remove-Item -Force (Join-Path $build "CMakeCache.txt")
+        }
+    }
+
+    # 前缀一致也可能早已丢了依赖：在脚本外（其他代码页的终端、IDE）构建出的 .obj 没有头文件记录，
+    # 之后改头文件不会重编它们。抽查 App.cpp.obj，没有依赖记录就全量重建。
+    $probeObj = "CMakeFiles/TypeTide.dir/src/App.cpp.obj"
+    if (-not $Clean -and (Test-Path (Join-Path $build $probeObj))) {
+        $ninja = "ninja"
+        $cache = Join-Path $build "CMakeCache.txt"
+        if (Test-Path $cache) {
+            $entry = Get-Content $cache | Where-Object { $_ -like "CMAKE_MAKE_PROGRAM:*=*" } | Select-Object -First 1
+            if ($entry) { $ninja = $entry.Substring($entry.IndexOf("=") + 1) }
+        }
+        $depsOut = Join-Path $env:TEMP "typetide-ninja-deps.txt"
+        Invoke-DevCmd "cd /d `"$build`" && `"$ninja`" -t deps $probeObj > `"$depsOut`" 2>&1" | Out-Null
+        $deps = if (Test-Path $depsOut) { Get-Content $depsOut -Raw } else { "" }
+        if ($deps -notmatch '#deps [1-9]') {
+            Write-Warning "Objects in $build have no header dependencies (built outside build-dev.ps1?); doing a full rebuild. Always build through this script."
+            $Clean = $true
         }
     }
 

@@ -85,7 +85,7 @@ dependencies (tiny JSON parser included in `src/Json.h`).
 windows\scripts\build-dev.ps1          # build windows/build + --selftest; -Clean for a full rebuild
 ```
 
-Always build through `build-dev.ps1` (`build-release.ps1` uses it too). Localized MSVC prints the `/showIncludes` prefix in the console code page, and CMake stores the bytes it saw at configure time. If you configure and build under different code pages, Ninja records no header dependencies, so header edits leave stale objects with an old class layout, and the app crashes at runtime. The script pins UTF-8, compares the `cl` prefix with `rules.ninja`, and reconfigures from scratch when they differ.
+Always build through `build-dev.ps1` (`build-release.ps1` uses it too). Localized MSVC prints the `/showIncludes` prefix in the console code page, and CMake stores the bytes it saw at configure time. If you configure and build under different code pages, Ninja records no header dependencies, so header edits leave stale objects with an old class layout, and the app crashes at runtime. The script pins UTF-8, compares the `cl` prefix with `rules.ninja`, and reconfigures from scratch when they differ. It also checks with `ninja -t deps` that `App.cpp.obj` has recorded header dependencies; objects built outside the script (another terminal code page, an IDE) have none, so it does a full rebuild.
 
 ## Releases
 
