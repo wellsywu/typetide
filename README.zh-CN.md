@@ -25,8 +25,8 @@ TypeTide 把翻译变成一个原地完成的系统动作。它常驻菜单栏�
 不用打开浏览器标签页，也不用在翻译网站之间来回复制粘贴。Apple Silicon Mac 默认使用**内置离线模型**，下载一次即可使用，无需 Ollama 或 API Key。也可以选择 **Ollama** 或自己的 API；Windows 同样内置离线后端，安装包和便携版包含推理运行时；Intel Mac 使用 Ollama 或 API。
 
 <p align="center">
-  <img src="docs/screenshots/backend.png" alt="TypeTide backend settings" width="760" />
-  <br/><sub><i>内置模型、Ollama 与 API 可在设置中切换。</i></sub>
+  <img src="docs/screenshots/settings-windows.png" alt="TypeTide Windows 设置界面" width="760" />
+  <br/><sub><i>Windows 设置界面：翻译后端、解释、朗读、弹窗、快捷键等，界面支持英文 / 简体中文。</i></sub>
 </p>
 
 <p align="center">

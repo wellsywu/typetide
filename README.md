@@ -25,8 +25,8 @@ TypeTide turns translation into an in-place system action. It lives in your menu
 No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaults to an **integrated MLX model**, downloaded once and run offline without Ollama. You can also choose **Ollama** or an **OpenAI-compatible** endpoint. Windows also includes a built-in offline backend, with its inference runtime bundled in the installer and portable ZIP. Intel Macs use Ollama or an API.
 
 <p align="center">
-  <img src="docs/screenshots/backend.png" alt="TypeTide backend settings" width="760" />
-  <br/><sub><i>Choose the built-in offline model, Ollama, or an API in Settings.</i></sub>
+  <img src="docs/screenshots/settings-windows.png" alt="TypeTide settings on Windows" width="760" />
+  <br/><sub><i>Settings on Windows: translation backend, explain, read aloud, popup, shortcuts and more, with an English / 简体中文 interface.</i></sub>
 </p>
 
 <p align="center">
