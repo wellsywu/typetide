@@ -25,12 +25,12 @@ TypeTide 把翻译变成一个原地完成的系统动作。它常驻菜单栏�
 不用打开浏览器标签页，也不用在翻译网站之间来回复制粘贴。Apple Silicon Mac 默认使用**内置离线模型**，下载一次即可使用，无需 Ollama 或 API Key。也可以选择 **Ollama** 或自己的 API；Windows 同样内置离线后端，安装包和便携版包含推理运行时；Intel Mac 使用 Ollama 或 API。
 
 <p align="center">
-  <img src="docs/screenshots/settings-windows.png" alt="TypeTide Windows 设置界面" width="760" />
+  <img src="assets/screenshots/settings-windows.png" alt="TypeTide Windows 设置界面" width="760" />
   <br/><sub><i>Windows 设置界面：翻译后端、解释、朗读、弹窗、快捷键等，界面支持英文 / 简体中文。</i></sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/icon.png" alt="选区旁的浮动翻译图标" width="520" />
+  <img src="assets/screenshots/icon.png" alt="选区旁的浮动翻译图标" width="520" />
   <br/><sub><i>可选的浮动图标，紧贴你的选区出现。</i></sub>
 </p>
 
@@ -147,31 +147,42 @@ TypeTide 能跨应用读取和替换选中文字，因此 macOS 需要辅助功�
 ## 🏗️ 项目结构
 
 ```
-macos/                 # SwiftUI 应用（Xcode 工程）
+macos/                     # SwiftUI 应用（Xcode 工程）
 ├── TypeTide/
-│   ├── Core/          # SelectionCapture、TextReplacer、TriggerController、
-│   │                  # SelectionMonitor、PopupPositioner、LaunchAtLogin 等
-│   ├── Translation/   # provider（内置 MLX / Ollama / OpenAI）、TranslationService、
-│   │                  # 解释模型与提示词、WebSearch、ReadText、Phonetics、缓存
-│   ├── Speech/        # SpeechService、系统语音 provider、音色选择
-│   ├── UI/            # 翻译弹窗、边缘拖拽、浮动选区图标
-│   ├── Config/        # AppSettings、LanguageConfig、界面本地化
-│   ├── Services/      # GlobalShortcutCenter、UpdateChecker、凭据、系统服务
-│   └── Views/         # 菜单栏 + 各设置页
-└── scripts/           # 发布 / 公证脚本
+│   ├── Core/              # SelectionCapture、TextReplacer、TriggerController、
+│   │                      # SelectionMonitor、PopupPositioner、LaunchAtLogin 等
+│   ├── Translation/       # provider（内置 MLX / Ollama / OpenAI）、TranslationService、
+│   │                      # 解释模型与提示词、WebSearch、ReadText、Phonetics、缓存
+│   ├── Speech/            # SpeechService、系统语音 provider、音色选择
+│   ├── UI/                # 翻译弹窗、拖动 / 调整大小、浮动选区图标
+│   ├── Config/            # AppSettings、主题、品牌图标、界面本地化
+│   ├── Services/          # GlobalShortcutCenter、LanguageConfig、凭据、UpdateChecker、
+│   │                      # 后端健康检查、本地诊断、系统服务
+│   ├── Views/             # 菜单栏 + 各设置页
+│   └── Assets.xcassets/   # 应用图标、品牌标识
+├── TypeTideTests/         # 单元测试（契约、解释、本地化、内置模型等）
+├── TypeTideE2ETests/      # 端到端：取词 → 翻译 → 替换
+├── TypeTide.xcodeproj/
+└── scripts/               # 构建 / 签名 / 公证 / 版本号脚本
 
-windows/               # 原生 Win32 C++20 应用（CMake，无第三方依赖）
-├── src/               # 托盘、热键、UIA 取词、弹窗、provider、解释 / 联网搜索 / 转交、
-│                      # 设置窗口、替换器、朗读、日志、管理员权限
-├── tests/             # 自检用例，链接进 --selftest（目录结构对应 src/）
-├── scripts/           # build-dev / build-release / e2e / 模拟后端
-├── installer/         # Inno Setup 脚本
-└── assets/            # 图标
+windows/                   # 原生 Win32 C++20 应用（CMake，无第三方依赖）
+├── src/                   # 托盘、热键、UIA 取词、弹窗、provider、解释 / 联网搜索 / 转交、
+│                          # 设置窗口、替换器、朗读、日志、管理员权限
+├── tests/                 # 自检用例，链接进 --selftest（目录结构对应 src/）
+├── scripts/               # build-dev / build-release / e2e / 模拟后端 / 崩溃转储
+├── installer/             # Inno Setup 脚本（TypeTide.iss）
+├── assets/                # app.ico
+├── CMakeLists.txt
+├── README.md              # Windows 编译、打包、架构说明
+└── TESTING.md             # 发版前测试清单
 
-contracts/             # 双平台共用的测试契约（提示词、语言检测、联网搜索等）
-data/phonetics/        # 离线 CMUdict 音标表（单词发音）
-docs/                  # 官网、博客、截图；overview/（架构说明）、
-                       # requirements/（需求方案与执行总结）
+contracts/                 # 双平台共用的测试契约（提示词、语言检测、联网搜索等）
+data/phonetics/            # 离线 CMUdict 音标表及许可证（单词发音）
+scripts/                   # 版本号同步、Windows / macOS 发布、音标表生成
+assets/screenshots/        # README 与博客使用的截图、动图
+docs/                      # 官网、博客、架构说明、需求方案
+.github/workflows/         # CI 与发布校验
+VERSION                    # 双平台共用的版本号
 ```
 
 ## 🔨 构建与发布

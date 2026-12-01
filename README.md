@@ -25,12 +25,12 @@ TypeTide turns translation into an in-place system action. It lives in your menu
 No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaults to an **integrated MLX model**, downloaded once and run offline without Ollama. You can also choose **Ollama** or an **OpenAI-compatible** endpoint. Windows also includes a built-in offline backend, with its inference runtime bundled in the installer and portable ZIP. Intel Macs use Ollama or an API.
 
 <p align="center">
-  <img src="docs/screenshots/settings-windows.png" alt="TypeTide settings on Windows" width="760" />
+  <img src="assets/screenshots/settings-windows.png" alt="TypeTide settings on Windows" width="760" />
   <br/><sub><i>Settings on Windows: translation backend, explain, read aloud, popup, shortcuts and more, with an English / 简体中文 interface.</i></sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/icon.png" alt="Floating translate icon next to a selection" width="520" />
+  <img src="assets/screenshots/icon.png" alt="Floating translate icon next to a selection" width="520" />
   <br/><sub><i>Optional floating icon appears right next to your selection.</i></sub>
 </p>
 
@@ -149,31 +149,42 @@ TypeTide can read and replace selected text across applications, so macOS requir
 ## 🏗️ Project structure
 
 ```
-macos/                 # SwiftUI app (Xcode project)
+macos/                     # SwiftUI app (Xcode project)
 ├── TypeTide/
-│   ├── Core/          # SelectionCapture, TextReplacer, TriggerController,
-│   │                  # SelectionMonitor, PopupPositioner, LaunchAtLogin, …
-│   ├── Translation/   # Providers (built-in MLX / Ollama / OpenAI), TranslationService,
-│   │                  # explain profile + prompt, WebSearch, ReadText, Phonetics, cache
-│   ├── Speech/        # SpeechService, system TTS provider, voice selector
-│   ├── UI/            # Translation popup, resize handles, floating selection icon
-│   ├── Config/        # AppSettings, LanguageConfig, interface localization
-│   ├── Services/      # GlobalShortcutCenter, UpdateChecker, credentials, system service
-│   └── Views/         # Menu bar + Settings pages
-└── scripts/           # Release / notarization scripts
+│   ├── Core/              # SelectionCapture, TextReplacer, TriggerController,
+│   │                      # SelectionMonitor, PopupPositioner, LaunchAtLogin, …
+│   ├── Translation/       # Providers (built-in MLX / Ollama / OpenAI), TranslationService,
+│   │                      # explain profile + prompt, WebSearch, ReadText, Phonetics, cache
+│   ├── Speech/            # SpeechService, system TTS provider, voice selector
+│   ├── UI/                # Translation popup, drag / resize handles, floating selection icon
+│   ├── Config/            # AppSettings, theme, brand icon, interface localization
+│   ├── Services/          # GlobalShortcutCenter, LanguageConfig, Credentials, UpdateChecker,
+│   │                      # backend health check, local diagnostics, system service
+│   ├── Views/             # Menu bar + Settings pages
+│   └── Assets.xcassets/   # App icon, brand mark
+├── TypeTideTests/         # Unit tests (contracts, explain, localization, built-in model, …)
+├── TypeTideE2ETests/      # End-to-end selection → translation → replacement
+├── TypeTide.xcodeproj/
+└── scripts/               # Build / sign / notarize / version scripts
 
-windows/               # Native Win32 C++20 app (CMake, no third-party deps)
-├── src/               # Tray, hotkeys, UIA capture, popup, providers, explain / web search /
-│                      # hand-off, settings window, replacer, speech, logger, elevation
-├── tests/             # Self-tests linked into --selftest (mirrors src/)
-├── scripts/           # build-dev / build-release / e2e / mock backend
-├── installer/         # Inno Setup script
-└── assets/            # Icon
+windows/                   # Native Win32 C++20 app (CMake, no third-party deps)
+├── src/                   # Tray, hotkeys, UIA capture, popup, providers, explain / web search /
+│                          # hand-off, settings window, replacer, speech, logger, elevation
+├── tests/                 # Self-tests linked into --selftest (mirrors src/)
+├── scripts/               # build-dev / build-release / e2e / mock backend / crash dumps
+├── installer/             # Inno Setup script (TypeTide.iss)
+├── assets/                # app.ico
+├── CMakeLists.txt
+├── README.md              # Windows build, packaging, architecture
+└── TESTING.md             # Release-candidate test matrix
 
-contracts/             # Cross-platform test contracts (prompts, detection, web search, …)
-data/phonetics/        # Offline CMUdict IPA table (word pronunciation)
-docs/                  # Website, blog, screenshots; overview/ (architecture notes),
-                       # requirements/ (feature plans and summaries)
+contracts/                 # Cross-platform test contracts (prompts, detection, web search, …)
+data/phonetics/            # Offline CMUdict IPA table + license (word pronunciation)
+scripts/                   # bump-version, release-windows / release-macos, phonetics builder
+assets/screenshots/        # Screenshots and GIFs used by the README and blog
+docs/                      # Website, blog, architecture notes, feature plans
+.github/workflows/         # CI and release validation
+VERSION                    # Single version shared by both platforms
 ```
 
 ## 🔨 Build & release

@@ -10,7 +10,7 @@ MASTER = ROOT / "docs/branding/typetide-icon-master.png"
 APPICON = ROOT / "macos/TypeTide/Assets.xcassets/AppIcon.appiconset"
 BRANDMARK = ROOT / "macos/TypeTide/Assets.xcassets/BrandMark.imageset"
 WINDOWS_ICON = ROOT / "windows/assets/app.ico"
-FLOATING_SCREENSHOT = ROOT / "docs/screenshots/icon.png"
+FLOATING_SCREENSHOT = ROOT / "assets/screenshots/icon.png"
 
 
 def cubic(p0, p1, p2, p3, steps=32):
