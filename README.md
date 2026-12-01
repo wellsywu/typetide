@@ -8,14 +8,14 @@
   <img src="https://img.shields.io/badge/C++-20-00599c.svg" />
   <img src="https://img.shields.io/badge/AI-Ollama%20%7C%20OpenAI--compatible-7c5cff.svg" />
   <img src="https://img.shields.io/badge/License-MIT-green.svg" />
-  <a href="https://discord.gg/eGzEaP6TzR"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white" /></a>
 </p>
 
 <p align="center">
-  <a href="https://atomsprout.com/typetide/">🌐 Website</a> ·
   <a href="docs/blog/introducing-typetide.md">📝 Read the intro</a> ·
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
 </p>
+
+> This repository ([wellsywu/typetide](https://github.com/wellsywu/typetide)) is a fork of [everettjf/typetide](https://github.com/everettjf/typetide) ([project website](https://atomsprout.com/typetide/)). It adds **Explain** (with optional web search and hand-off), a resizable popup, an English / 简体中文 interface, and Windows elevation handling and run logs. Default shortcuts stay **Alt+D / Alt+R / Alt+S / Alt+E**.
 
 TypeTide turns translation into an in-place system action. It lives in your menu bar (macOS) or system tray (Windows) and works in **any** app:
 
@@ -48,7 +48,8 @@ No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaul
 - **Local or cloud** — pluggable backends: **Built-in TranslateGemma** (MLX on Apple Silicon Mac; bundled CPU runtime on Windows), **Ollama** (offline, private), or any **OpenAI-compatible** API (`/chat/completions`, streaming). Switch in Settings.
 - **Model picker** — Settings lists your installed Ollama models, recommends a comfortable size from physical memory, and auto-selects an installed model when the configured one is missing. Thinking models (qwen3 family, …) are handled — hidden reasoning is disabled so translations stay instant.
 - **Styles** — the built-in model supports Faithful translation. Formal, Casual, and Polished rewriting require Ollama or an API backend.
-- **Shortcut actions** — each of the two global shortcuts can independently use smart direction or a fixed native/foreign target, then show a popup or replace in place.
+- **Four global shortcuts** — read, rewrite, read aloud and explain. The read and rewrite shortcuts each choose smart direction or a fixed native/foreign target, then show a popup or replace in place. If a shortcut is taken by another app or duplicated, the Shortcuts page shows the problem inline instead of blocking startup.
+- **Source language on errors (Windows)** — when a translation fails (e.g. the language can't be detected), the error popup offers a **Source** picker that retries with that source for this request only.
 - **Built-in checks** — first-run setup verifies permissions, backend translation, and shortcut registration. The backend check uses fixed synthetic text, never the clipboard.
 - **Private diagnostics** — optional operational events stay on the device and can be reviewed, exported, or cleared. They contain timing, outcome, backend, and capture method only—never selected text, translations, clipboard contents, app names, URLs, or credentials.
 - **Menu-bar / tray only** — no Dock or taskbar clutter. Global shortcuts, launch at login, per-app skip list.
@@ -66,7 +67,7 @@ No browser tab and no copy-paste loop. On Apple Silicon Macs, translation defaul
 
 ## 🌍 Languages
 
-On Windows, **Settings → General → Interface language** lets you choose **English**, **简体中文**, or **Follow system**. The default follows the Windows UI language (Chinese uses Simplified Chinese; other languages use English). This preference is saved separately from your translation language pair.
+**Settings → General → Interface language** lets you choose **English**, **简体中文**, or **Follow system** (macOS and Windows). The default follows the system UI language (Chinese uses Simplified Chinese; other languages use English). This preference is saved separately from your translation language pair.
 
 Detection and translation use the same 11-language set on macOS and Windows: **English (`en`), 中文 (`zh`), हिन्दी (`hi`), Español (`es`), Français (`fr`), العربية (`ar`), বাংলা (`bn`), Русский (`ru`), Português (`pt`), Bahasa Indonesia (`id`), and Tiếng Việt (`vi`)**.
 
@@ -76,13 +77,14 @@ Pick your native and foreign language in **Settings → Language**. Each Read/Wr
 
 **1. Install TypeTide**
 
-macOS — with [Homebrew](https://brew.sh) (recommended):
-```bash
-brew install --cask everettjf/tap/typetide
-```
-…or download the latest `.dmg` from [Downloads](https://atomsprout.com/typetide/#top), drag it to Applications, and launch it. The build is Developer ID signed and notarized by Apple.
+This fork's features ship only in builds made from this repository. Download `TypeTide-Setup-x.y.z.exe` / `TypeTide-Windows-x.y.z.zip` / `TypeTide-x.y.z.dmg` from this repository's [Releases](../../releases) when one is published, or build it yourself (see [Build & release](#-build--release)):
 
-Windows — download and run the latest `TypeTide-Setup-x.y.z.exe` installer from [Downloads](https://atomsprout.com/typetide/#top) (per-user, no admin needed; a portable `TypeTide-Windows-x.y.z.zip` is also available). If SmartScreen warns about an unrecognized app, choose **More info → Run anyway**.
+```powershell
+windows\scripts\build-dev.ps1     # Windows → windows\build\TypeTide.exe
+windows\scripts\build-release.ps1 # Windows installer + portable zip
+```
+
+The Windows installer is per-user (no admin needed). If SmartScreen warns about an unrecognized app, choose **More info → Run anyway**. Upstream's official builds (Homebrew `everettjf/tap/typetide`, [website downloads](https://atomsprout.com/typetide/#top)) do not include this fork's changes.
 
 **2. Pick a backend**
 
@@ -96,11 +98,11 @@ Windows — download and run the latest `TypeTide-Setup-x.y.z.exe` installer fro
 ollama pull qwen3.5:4b   # or any compact chat model that fits your hardware
 ollama serve             # usually already running as a service
 ```
-…or cloud: in **Settings → Backend**, choose *Cloud API*. Windows includes presets for
+…or cloud: in **Settings → Backend** (macOS) / **Translation** (Windows), choose *Cloud API*. Windows includes presets for
 OpenAI, OpenRouter, and DeepSeek plus a custom OpenAI-compatible endpoint; API keys are
 kept in Windows Credential Manager rather than the settings JSON.
 
-TypeTide lists your installed models in **Settings → Backend** and auto-picks an installed one if the configured model is missing — pulling *any* chat model is enough to get going.
+TypeTide lists your installed models in the same settings page and auto-picks an installed one if the configured model is missing — pulling *any* chat model is enough to get going.
 
 **3. First run**
 
@@ -109,7 +111,7 @@ macOS: allow TypeTide under **System Settings → Privacy & Security → Accessi
 - Select text → **⌥D** (macOS) / **Alt+D** (Windows) → see the translation.
 - Type in your language → **⌥R** / **Alt+R** → it’s rewritten in place.
 
-Shortcuts, their actions, triggers, styles, and languages are all configurable in **Settings**. Either shortcut can be cleared completely; keep at least one configured if you want keyboard triggering. Windows combinations may also include the Windows key. Use **Test Connection** and **Verify Shortcuts** to confirm the complete path before relying on it.
+Shortcuts, their actions, triggers, styles, and languages are all configurable in **Settings**. Any shortcut can be cleared completely; keep at least one configured if you want keyboard triggering. Windows combinations may also include the Windows key. Use **Test Connection** and **Verify Shortcuts** to confirm the complete path before relying on it.
 
 ## ⌨️ Default shortcuts
 
@@ -120,7 +122,7 @@ Shortcuts, their actions, triggers, styles, and languages are all configurable i
 | Read selection aloud (press again to stop) | <kbd>⌥</kbd><kbd>S</kbd> | <kbd>Alt</kbd><kbd>S</kbd> |
 | Explain selected term | <kbd>⌥</kbd><kbd>E</kbd> | <kbd>Alt</kbd><kbd>E</kbd> |
 
-These are defaults, not requirements. Clear any shortcut in **Settings → Shortcuts**; if all are cleared, TypeTide warns that keyboard triggering is unavailable.
+These are defaults, not requirements. Clear any shortcut in **Settings → Shortcuts**; if all are cleared, TypeTide warns that keyboard triggering is unavailable. **Restore defaults** on that page brings back the combinations above.
 
 ## 🧠 How it works
 
@@ -151,20 +153,27 @@ macos/                 # SwiftUI app (Xcode project)
 ├── TypeTide/
 │   ├── Core/          # SelectionCapture, TextReplacer, TriggerController,
 │   │                  # SelectionMonitor, PopupPositioner, LaunchAtLogin, …
-│   ├── Translation/   # TranslationProvider, Ollama / OpenAI providers,
-│   │                  # TranslationService, cache, model resolver
-│   ├── UI/            # Translation popup + floating selection icon
-│   ├── Config/        # AppSettings, LanguageConfig
-│   ├── Services/      # GlobalShortcutCenter, UpdateChecker, system service
-│   └── Views/         # Menu bar + Settings
+│   ├── Translation/   # Providers (built-in MLX / Ollama / OpenAI), TranslationService,
+│   │                  # explain profile + prompt, WebSearch, ReadText, Phonetics, cache
+│   ├── Speech/        # SpeechService, system TTS provider, voice selector
+│   ├── UI/            # Translation popup, resize handles, floating selection icon
+│   ├── Config/        # AppSettings, LanguageConfig, interface localization
+│   ├── Services/      # GlobalShortcutCenter, UpdateChecker, credentials, system service
+│   └── Views/         # Menu bar + Settings pages
 └── scripts/           # Release / notarization scripts
 
-windows/               # Native Win32 C++20 app (CMake)
-├── src/               # Tray, hotkeys, UIA capture, popup, providers,
-│                      # settings window, replacer, language detection
+windows/               # Native Win32 C++20 app (CMake, no third-party deps)
+├── src/               # Tray, hotkeys, UIA capture, popup, providers, explain / web search /
+│                      # hand-off, settings window, replacer, speech, logger, elevation
+├── tests/             # Self-tests linked into --selftest (mirrors src/)
+├── scripts/           # build-dev / build-release / e2e / mock backend
+├── installer/         # Inno Setup script
 └── assets/            # Icon
 
-docs/                  # GitHub Pages site + blog + screenshots
+contracts/             # Cross-platform test contracts (prompts, detection, web search, …)
+data/phonetics/        # Offline CMUdict IPA table (word pronunciation)
+docs/                  # Website, blog, screenshots; overview/ (architecture notes),
+                       # requirements/ (feature plans and summaries)
 ```
 
 ## 🔨 Build & release
@@ -178,7 +187,7 @@ open TypeTide.xcodeproj          # ⌘R to run
 ./scripts/build-release.sh      # → build/TypeTide-x.y.z.dmg
 ```
 
-Requirements: macOS 26+, Xcode 26+ with Swift 6.2+ and the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`). Built-in MLX translation requires Apple Silicon. The app is **not** sandboxed (it needs Accessibility + synthetic key events). For local dev builds, sign with your Apple Development team so the Accessibility grant persists across rebuilds.
+Requirements: macOS 26+, Xcode 26+ (Swift 6.2+ toolchain) and the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`). Built-in MLX translation requires Apple Silicon. The app is **not** sandboxed (it needs Accessibility + synthetic key events). For local dev builds, sign with your Apple Development team so the Accessibility grant persists across rebuilds.
 
 Windows:
 ```powershell
@@ -198,26 +207,28 @@ Requirements: Windows 10+, Visual Studio 2022+ (MSVC, CMake, Ninja). The script 
 
 Whichever platform releases first creates the `vX.Y.Z` tag; the other uploads its asset to the same release later. Requires `gh auth login` once.
 
+**Syncing upstream** — fetch `everettjf/typetide` and merge it into this fork. Keep this fork's default settings (shortcuts and other defaults) when upstream changes them, then rebuild with `build-dev.ps1` so the self-tests run.
+
 ## 🔧 Troubleshooting
 
 - **"Couldn't read selected text"** → both capture paths came back empty (no UI Automation/Accessibility selection, and the synthetic copy didn't change the clipboard). Usually nothing is actually selected, the target app runs **as administrator** (a normal TypeTide can't send keys to or read from it), Ctrl+C / ⌘C isn't "copy" there (terminals, Vim, remote desktops), or the app copies slowly. In terminal apps that capture the mouse (e.g. Claude Code CLI) the highlight is drawn by the app, not the terminal — hold **Shift** while dragging to make a real terminal selection. Check whether the translate shortcut fails in the same place; on Windows the run log (see below) records every capture attempt, and `TYPETIDE_DEBUG=1` adds UI Automation details.
 - **"… is running as administrator" (Windows)** → Windows blocks a normal app from reading or typing into an elevated one. Click **Restart as Administrator** in the popup (or in the tray menu) and accept the UAC prompt; the elevated TypeTide takes over. It stays elevated until you quit it — login autostart still launches it normally.
 - **Logs (Windows)** → `log\typetide-YYYYMMDD-HHMMSS.log` next to `TypeTide.exe` (named after its first record; falls back to `%LOCALAPPDATA%\TypeTide\log` when the install folder isn't writable). It records captures, provider errors, shortcut and hook failures and crashes — never selected text, translations or keys. Heap-corruption crashes bypass TypeTide's own dump writer; run `windows\scripts\enable-crash-dumps.ps1` once (as administrator) to get full dumps in `%LOCALAPPDATA%\CrashDumps`.
-- **Shortcut does nothing** → macOS: confirm Accessibility is granted (Settings → General shows *Granted*) and TypeTide is enabled in the menu bar. Windows: another app may own the hotkey — pick a different one in Settings → Shortcuts.
+- **Shortcut does nothing** → macOS: confirm Accessibility is granted (Settings → General shows *Granted*) and TypeTide is enabled in the menu bar. Windows: another app may own the hotkey — **Settings → Shortcuts** shows which combination failed; pick a different one and click **Verify shortcuts**.
 - **No translation** → Ollama: is `ollama serve` running and the model installed? (TypeTide auto-picks an installed model if your configured one is missing.) OpenAI: check base URL / key / model.
-- **Translation is very slow on a qwen3-class model** → TypeTide disables hidden “thinking”, preloads the selected model, and keeps it warm for 10 minutes. If it still crawls, the model may be too big for your hardware — try a smaller one from **Settings → Backend**.
+- **Translation is very slow on a qwen3-class model** → TypeTide disables hidden “thinking”, preloads the selected model, and keeps it warm for 10 minutes. If it still crawls, the model may be too big for your hardware — try a smaller one from **Settings → Backend** (macOS) / **Translation** (Windows).
 - **Misaligned popup in some apps** → those apps don’t expose text bounds; the popup falls back to the cursor position.
 - **“Can’t be opened on this Mac” on Sequoia or earlier** → TypeTide requires **macOS 26+**. It’s built against the current SwiftUI menu-bar and Settings APIs, and keeping a single modern baseline is what lets a small project stay reliable. Support for older macOS isn’t planned right now.
 - **Which language goes where?** → In **Settings → Language**, pick your **native** and **foreign** language (there is no “source/target” pair to get backwards). Each shortcut has its own direction; **auto** detects the selected text and translates the other way.
 
 ## 🤝 Contributing
 
-Issues and PRs welcome. The maintained README languages are English and Simplified Chinese; translations into other languages are welcome when contributors can help keep them current. Join the [Discord](https://discord.gg/eGzEaP6TzR).
+Issues and PRs for this fork go to [wellsywu/typetide](https://github.com/wellsywu/typetide/issues). Problems that also happen in the upstream app can be reported to [everettjf/typetide](https://github.com/everettjf/typetide/issues). The maintained README languages are English and Simplified Chinese.
 
 ## 📄 License
 
-[MIT](LICENSE) · Made with ❤️ for macOS & Windows. If TypeTide helps you, a ⭐️ is appreciated!
+[MIT](LICENSE) — original work © TypeTide contributors / [everettjf/typetide](https://github.com/everettjf/typetide); fork changes under the same license.
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=everettjf/typetide&type=Date)](https://star-history.com/#everettjf/typetide&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=wellsywu/typetide&type=Date)](https://star-history.com/#wellsywu/typetide&Date)
