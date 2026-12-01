@@ -55,7 +55,7 @@ LRESULT CALLBACK ownerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 void replaceWorker(const std::wstring& text, bool selectAll) {
     DWORD started = GetTickCount();
     // Wait for the triggering gesture to finish. With a fast/cached result,
-    // Ctrl+Shift+R can still be held when paste starts; its later key-up
+    // the rewrite shortcut (Alt+R) can still be held when paste starts; its later key-up
     // events can interfere with the synthetic Ctrl+V.
     auto gestureHeld = [] {
         const int keys[] = {VK_LBUTTON, VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN};

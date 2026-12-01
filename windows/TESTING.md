@@ -35,7 +35,7 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
 - Fresh launch stays in first-run mode until **Test connection** succeeds and
   **Verify shortcuts** confirms at least one configured shortcut and every
   configured shortcut is registered.
-- Defaults are `Alt+D` (smart popup), `Ctrl+Shift+R` (smart replace), `Alt+S`
+- Defaults are `Alt+D` (smart popup), `Alt+R` (smart replace), `Alt+S`
   (read selection aloud) and `Alt+E` (explain selection). Exercise all
   six action choices: smart/native/foreign × popup/replace, plus at least one
   combination that includes the Windows key.
@@ -43,7 +43,7 @@ $env:TYPETIDE_DATA_DIR = "$env:TEMP\typetide-rc"
   shortcut in another app: TypeTide reports it unavailable without crashing.
 - Clear either shortcut: the other still works and verification succeeds. Clear
   both: neither is registered, verification warns that at least one is required,
-  and restoring defaults brings back Alt+D / Ctrl+Shift+R.
+  and restoring defaults brings back Alt+D / Alt+R.
 - Test Notepad, a Chromium/Electron app, a WPF app, and a browser text field.
   Confirm Copy, Replace, Escape/click-outside cancellation, and Ctrl+Z undo.
   Repeat Escape with an app running as administrator in front: the popup

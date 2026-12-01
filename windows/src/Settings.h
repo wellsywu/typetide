@@ -72,7 +72,7 @@ struct Hotkey {
 };
 
 inline constexpr Hotkey kDefaultReadShortcut{MOD_ALT, 'D'};
-inline constexpr Hotkey kDefaultRewriteShortcut{MOD_CONTROL | MOD_SHIFT, 'R'};
+inline constexpr Hotkey kDefaultRewriteShortcut{MOD_ALT, 'R'};
 inline constexpr Hotkey kDefaultSpeakShortcut{MOD_ALT, 'S'};
 inline constexpr Hotkey kDefaultExplainShortcut{MOD_ALT, 'E'};
 
