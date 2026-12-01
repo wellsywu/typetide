@@ -37,7 +37,9 @@ void testExplainContracts() {
             Check(language && detail, "explain contract codes");
             if (!language || !detail) continue;
             const std::string prompt =
-                translator::ExplainSystemPrompt(*language, *detail, util::Widen(item["text"].asString()));
+                translator::ExplainSystemPrompt(*language, *detail, util::Widen(item["text"].asString()),
+                                                item["phonetic"].asBool(), item["webSearch"].asBool(),
+                                                item["suggestWebSearch"].asBool());
             if (const json::Array* markers = item["required"].array())
                 for (const auto& m : *markers)
                     Check(prompt.find(m.asString()) != std::string::npos,
@@ -46,6 +48,9 @@ void testExplainContracts() {
                 for (const auto& m : *markers)
                     Check(prompt.find(m.asString()) == std::string::npos,
                           ("explain prompt forbids " + m.asString()).c_str(), prompt);
+            // exact：与 macOS 逐字一致的完整提示词
+            if (item["exact"].isString())
+                Check(prompt == item["exact"].asString(), "explain prompt exact match", prompt);
         }
     }
 
@@ -115,6 +120,18 @@ void testExplainSettingsRoundTrip() {
           "explain endpoint + key");
     Check(loaded.explainDetail == ExplainDetail::Detailed, "explain detail");
     Check(loaded.explainShortcut == Hotkey{MOD_CONTROL | MOD_ALT, 'E'}, "explain hotkey");
+    Check(loaded.explainWebSearch == websearch::Provider::Off, "web search defaults to off");
+
+    loaded.explainWebSearch = websearch::Provider::Bocha;
+    loaded.tavilyApiKey = "tvly-test";
+    loaded.bochaApiKey = "sk-bocha";
+    Check(loaded.save(), "web search settings save");
+    Settings reloaded;
+    reloaded.load();
+    Check(reloaded.explainWebSearch == websearch::Provider::Bocha, "web search provider persists");
+    Check(reloaded.tavilyApiKey == "tvly-test" && reloaded.bochaApiKey == "sk-bocha", "web search keys persist");
+    const websearch::Config cfg = translator::WebSearchConfig(reloaded);
+    Check(cfg.enabled() && cfg.apiKey == "sk-bocha", "web search config uses the selected service's key");
 
     Settings defaults;
     Check(defaults.explainBackend == ExplainBackend::Follow && defaults.explainDetail == ExplainDetail::Concise &&
@@ -132,4 +149,6 @@ void testExplainSettingsRoundTrip() {
 void RunExplainSelfTests() {
     testExplainContracts();
     testExplainSettingsRoundTrip();
+    RunWebSearchSelfTests();
+    RunHandoffSelfTests();
 }

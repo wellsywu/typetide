@@ -1,4 +1,5 @@
 #include "PopupWindow.h"
+#include "ReadText.h"
 #include "Localization.h"
 #include "BrandMark.h"
 #include "Clipboard.h"
@@ -61,18 +62,25 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
         flushLayout();
         endDrag();
         endResize();
+        hasPendingDrag_ = dragReleasePending_ = false;
     } else {
         close();
     }
 
     original_ = original;
     translation_.clear();
+    display_.clear();
+    replaceText_.clear();
+    dictPhonetic_.clear();
+    modelPhonetic_.clear();
+    parsePhonetic_ = paragraphize_ = false;
     error_.clear();
     retryLabel_.clear();
     loading_ = true;
     copiedFlash_ = false;
     finished_ = false;
     speaking_ = false;
+    searching_ = false;
     notice_.clear();
     tidePhase_ = TidePhase::Waiting;
     tideTick_ = settleTicks_ = 0;
@@ -141,6 +149,10 @@ void PopupWindow::close() {
     removeDismissMonitors();
     endResize();        // 正在缩放时也要把尺寸存下来
     dragging_ = false;  // DestroyWindow 会自动释放 capture
+    // 窗口销毁后队列里的 kDragMouse 随之丢弃：清掉标记，否则下一个弹窗永远不再投递
+    hasPendingDrag_ = dragReleasePending_ = dragPosted_ = false;
+    releaseBackBuffer();
+    blocks_.clear();
     HWND h = hwnd_;
     hwnd_ = nullptr;
     DestroyWindow(h);
@@ -150,6 +162,7 @@ void PopupWindow::close() {
 void PopupWindow::appendDelta(const std::wstring& delta) {
     if (!hwnd_) return;
     translation_ += delta;
+    refreshDisplay();
     loading_ = false;
     tidePhase_ = TidePhase::Flowing;
     // 逐 token 重排会让窗口不停抖动：合并到定时器里统一处理
@@ -169,6 +182,7 @@ void PopupWindow::finishTranslation() {
     if (!hwnd_ || translation_.empty()) return;
     loading_ = false;
     finished_ = true;
+    refreshDisplay();  // 完成后：未闭合的音标行、末尾小段按最终文本处理
     flushLayout();
     streamHeight_ = 0;  // 完成后按实际内容收一次（顶边不动）
     layoutAndResize();  // Listen 按钮此时出现
@@ -202,7 +216,11 @@ void PopupWindow::setTarget(Language target) {
 
 void PopupWindow::resetForRetranslate() {
     if (!hwnd_) return;
+    searching_ = false;
     translation_.clear();
+    display_.clear();
+    replaceText_.clear();
+    modelPhonetic_.clear();
     error_.clear();
     notice_.clear();
     loading_ = true;
@@ -215,6 +233,18 @@ void PopupWindow::resetForRetranslate() {
     SetTimer(hwnd_, kTideTimer, animationsEnabled_ ? 33 : 160, nullptr);
     layoutAndResize();
     InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void PopupWindow::setWebStatus(const std::wstring& status) {
+    if (webStatus_ == status) return;
+    webStatus_ = status;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void PopupWindow::setSearching(bool searching) {
+    if (searching_ == searching) return;
+    searching_ = searching;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void PopupWindow::setSpeaking(bool speaking) {
@@ -232,7 +262,98 @@ void PopupWindow::setNotice(const std::wstring& notice) {
 }
 
 bool PopupWindow::showListen() const {
-    return static_cast<bool>(onSpeak) && finished_ && !translation_.empty() && error_.empty();
+    return static_cast<bool>(onSpeak) && finished_ && !display_.empty() && error_.empty();
+}
+
+void PopupWindow::setReadingOptions(const std::wstring& phonetic, bool parsePhoneticLine, bool paragraphize) {
+    dictPhonetic_ = phonetic;
+    parsePhonetic_ = parsePhoneticLine;
+    paragraphize_ = paragraphize;
+    refreshDisplay();
+    if (!hwnd_) return;
+    layoutAndResize();
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void PopupWindow::refreshDisplay() {
+    std::wstring body = translation_;
+    if (parsePhonetic_) {
+        readtext::PhoneticSplit split = readtext::SplitPhoneticLine(translation_, finished_);
+        if (split.pending) {
+            body.clear();  // 首行可能是还没写完的音标：先不显示
+        } else {
+            if (!split.phonetic.empty()) modelPhonetic_ = split.phonetic;
+            body = std::move(split.body);
+        }
+    }
+    replaceText_ = body;
+    display_ = paragraphize_ ? readtext::Paragraphize(body, !finished_) : std::move(body);
+}
+
+namespace {
+constexpr UINT kBodyTextFlags = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+} // namespace
+
+int PopupWindow::buildBlocks(HDC dc, int width, const std::wstring& text, bool secondaryText) {
+    blocks_.clear();
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    const int gap = std::max<int>(1, tm.tmHeight / 2);
+    int y = 0;
+    auto block = [&](std::wstring t, bool secondary) {
+        RECT r{0, y, width, y};
+        DrawTextW(dc, t.c_str(), (int)t.size(), &r, kBodyTextFlags | DT_CALCRECT);
+        const int h = std::max<int>(r.bottom - r.top, tm.tmHeight);
+        blocks_.push_back({std::move(t), y, h, secondary});
+        y += h + gap;
+    };
+    if (!phoneticText().empty()) block(phoneticText(), true);
+    // 按空行拆段，段间留半行
+    size_t start = 0;
+    bool any = false;
+    while (start <= text.size()) {
+        const size_t sep = text.find(L"\n\n", start);
+        const size_t end = sep == std::wstring::npos ? text.size() : sep;
+        std::wstring para = text.substr(start, end - start);
+        if (!para.empty() || !any) {
+            block(std::move(para), secondaryText);
+            any = true;
+        }
+        if (sep == std::wstring::npos) break;
+        start = sep + 2;
+        while (start < text.size() && text[start] == L'\n') ++start;
+    }
+    return std::max(0, y - gap);
+}
+
+HDC PopupWindow::backBuffer(HDC reference, int width, int height) {
+    width = std::max(1, width);
+    height = std::max(1, height);
+    if (backDC_ && backSize_.cx == width && backSize_.cy == height) return backDC_;
+    releaseBackBuffer();
+    backDC_ = CreateCompatibleDC(reference);
+    if (!backDC_) return nullptr;
+    backBitmap_ = CreateCompatibleBitmap(reference, width, height);
+    if (!backBitmap_) {
+        DeleteDC(backDC_);
+        backDC_ = nullptr;
+        return nullptr;
+    }
+    backOldBitmap_ = SelectObject(backDC_, backBitmap_);
+    backSize_ = {width, height};
+    return backDC_;
+}
+
+void PopupWindow::releaseBackBuffer() {
+    if (backDC_) {
+        SelectObject(backDC_, backOldBitmap_);
+        DeleteDC(backDC_);
+    }
+    if (backBitmap_) DeleteObject(backBitmap_);
+    backDC_ = nullptr;
+    backBitmap_ = nullptr;
+    backOldBitmap_ = nullptr;
+    backSize_ = {};
 }
 
 void PopupWindow::setMode(PopupMode mode) {
@@ -245,7 +366,7 @@ void PopupWindow::setMode(PopupMode mode) {
 bool PopupWindow::showSwitch() const {
     // 解释失败（如跟随内置模型）时仍可回到译文，与 macOS 一致
     if (mode_ == PopupMode::Explanation && !error_.empty()) return static_cast<bool>(onShowTranslation);
-    if (!finished_ || translation_.empty() || !error_.empty()) return false;
+    if (!finished_ || display_.empty() || !error_.empty()) return false;
     return mode_ == PopupMode::Translation ? static_cast<bool>(onExplain)
                                            : static_cast<bool>(onShowTranslation);
 }
@@ -285,7 +406,7 @@ void PopupWindow::layoutAndResize() {
     const int maxH = setH ? std::min(px(setH), areaH) : areaH;
     // 本弹窗拖过下边缘：高度固定为拖出的值，不再随内容收缩
     const bool pinHeight = heightPinned_ && setH;
-    // 按钮行（Explain + Listen + Copy + Replace）在最窄弹窗里也要放得下；
+    // 按钮行（Explain + Listen + Copy + Replace；解释模式 Replace 位换成「转交」）在最窄弹窗里也要放得下；
     // 按可能出现的全部按钮预留，按钮出现、模式切换时宽度都不变
     const int buttonRowW = padX * 2 + px(70) + px(84 + 10) * 2 + px(96 + 10);
     minWidth_ = std::max(px(popupplacement::kMinWidth), buttonRowW);
@@ -299,11 +420,15 @@ void PopupWindow::layoutAndResize() {
     // 正文高度
     HDC dc = GetDC(hwnd_);
     HFONT old = (HFONT)SelectObject(dc, fontBody_);
-    std::wstring bodyText = !error_.empty() ? error_
-                          : (translation_.empty() && loading_) ? original_
-                          : translation_;
     RECT rc{0, 0, contentW, 0};
-    DrawTextW(dc, bodyText.c_str(), -1, &rc, DT_WORDBREAK | DT_CALCRECT);
+    if (!error_.empty()) {
+        blocks_.clear();
+        std::wstring msg = L"⚠ " + error_;
+        DrawTextW(dc, msg.c_str(), -1, &rc, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    } else {
+        const bool original = showingOriginal();
+        rc.bottom = buildBlocks(dc, contentW, original ? original_ : display_, original);
+    }
     noticeHeight_ = 0;
     if (!notice_.empty() && error_.empty()) {
         SelectObject(dc, fontSmall_);
@@ -315,7 +440,7 @@ void PopupWindow::layoutAndResize() {
     ReleaseDC(hwnd_, dc);
     textHeight_ = rc.bottom > px(20) ? rc.bottom : px(20);
 
-    bool hasButtons = (!translation_.empty() && error_.empty()) ||
+    bool hasButtons = (!display_.empty() && error_.empty()) ||
                       (!error_.empty() && static_cast<bool>(onRetry));
     const int btnH = px(32);
     const int btnGap = px(ui::spacing::Medium);
@@ -367,8 +492,9 @@ void PopupWindow::layoutAndResize() {
     }
 
     viewportHeight_ = std::max(px(20), height - chrome);
+    textClip_ = {padX, headerH + 1 + padY, width - padX, headerH + 1 + padY + viewportHeight_};
     const int maxScroll = std::max(0, textHeight_ - viewportHeight_);
-    scrollY_ = followTail_ && !translation_.empty() ? maxScroll : std::clamp(scrollY_, 0, maxScroll);
+    scrollY_ = followTail_ && !display_.empty() ? maxScroll : std::clamp(scrollY_, 0, maxScroll);
 
     // 命中区域
     const int chipH = px(20);
@@ -383,6 +509,7 @@ void PopupWindow::layoutAndResize() {
     int listenW = px(84);
     rcListen_ = {};
     rcSwitch_ = {};
+    rcHandoff_ = {};
     if (!error_.empty() && onRetry) {
         rcCopy_ = rcReplace_ = RECT{};
         // 按钮宽度随文字（例如"以管理员身份重启"比"重试"长）
@@ -415,6 +542,10 @@ void PopupWindow::layoutAndResize() {
         const LONG switchRight = showListen() ? rcListen_.left - px(10) : rcCopy_.left - px(10);
         if (showSwitch())
             rcSwitch_ = {switchRight - switchW, btnY, switchRight, btnY + btnH};
+        if (showHandoff()) {
+            const LONG handoffRight = showSwitch() ? rcSwitch_.left - px(10) : switchRight;
+            rcHandoff_ = {handoffRight - px(84), btnY, handoffRight, btnY + btnH};
+        }
     } else {
         rcCopy_ = rcReplace_ = rcRetry_ = RECT{};
     }
@@ -428,13 +559,18 @@ void PopupWindow::paint(HDC dc) {
     const ui::Palette th = ui::palette(dark_, highContrast_);
     auto px = [&](int v) { return MulDiv(v, (int)dpi_, 96); };
 
+    // 逐帧绘制：用 DC 画刷 / 画笔改颜色，不再每个图形都新建、删除 GDI 对象
+    const HBRUSH dcBrush = (HBRUSH)GetStockObject(DC_BRUSH);
+    const HPEN dcPen = (HPEN)GetStockObject(DC_PEN);
+    auto fillRect = [&](const RECT& r, COLORREF color) {
+        SetDCBrushColor(dc, color);
+        FillRect(dc, &r, dcBrush);
+    };
+
     // 背景 + 边框
-    HBRUSH bg = CreateSolidBrush(th.surface);
-    FillRect(dc, &client, bg);
-    DeleteObject(bg);
-    HBRUSH border = CreateSolidBrush(th.divider);
-    FrameRect(dc, &client, border);
-    DeleteObject(border);
+    fillRect(client, th.surface);
+    SetDCBrushColor(dc, th.divider);
+    FrameRect(dc, &client, dcBrush);
 
     SetBkMode(dc, TRANSPARENT);
     const int headerH = px(36);
@@ -447,20 +583,23 @@ void PopupWindow::paint(HDC dc) {
     brand::DrawMark(dc, rcMark, ui::Accent);
     SetTextColor(dc, th.secondary);
     RECT rcBrand{rcMark.right + px(4), 0, client.right, headerH};
-    DrawTextW(dc, mode_ == PopupMode::Explanation ? i18n::Text(L"TypeTide · Explain", L"TypeTide · 解释") : L"TypeTide", -1, &rcBrand,
-              DT_SINGLELINE | DT_VCENTER);
+    if (rcLang_.left > rcBrand.left) rcBrand.right = rcLang_.left - px(6);  // 窄弹窗时省略号收尾，不压到语言 chip
+    {
+        // 解释模式标题带联网状态：TypeTide · 解释 · 已联网 / 未联网 / 联网未配置
+        std::wstring brand = mode_ == PopupMode::Explanation ? i18n::Text(L"TypeTide · Explain", L"TypeTide · 解释") : L"TypeTide";
+        if (mode_ == PopupMode::Explanation && !webStatus_.empty()) brand += L" · " + webStatus_;
+        DrawTextW(dc, brand.c_str(), -1, &rcBrand, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    }
 
     // 目标语言 chip
     {
-        HBRUSH chipBg = CreateSolidBrush(hover_ == Region::Lang ? th.button : th.surface);
-        HPEN chipPen = CreatePen(PS_SOLID, 1, hover_ == Region::Lang ? th.buttonBorder : th.surface);
-        HGDIOBJ oldBrush = SelectObject(dc, chipBg);
-        HGDIOBJ oldPen = SelectObject(dc, chipPen);
+        SetDCBrushColor(dc, hover_ == Region::Lang ? th.button : th.surface);
+        SetDCPenColor(dc, hover_ == Region::Lang ? th.buttonBorder : th.surface);
+        HGDIOBJ oldBrush = SelectObject(dc, dcBrush);
+        HGDIOBJ oldPen = SelectObject(dc, dcPen);
         RoundRect(dc, rcLang_.left, rcLang_.top, rcLang_.right, rcLang_.bottom, px(8), px(8));
         SelectObject(dc, oldPen);
         SelectObject(dc, oldBrush);
-        DeleteObject(chipPen);
-        DeleteObject(chipBg);
         SelectObject(dc, fontSmall_);
         SetTextColor(dc, th.secondary);
         std::wstring label = L"🌐 " + lang::ShortName(target_) + L" ▾";
@@ -475,9 +614,7 @@ void PopupWindow::paint(HDC dc) {
 
     // 分隔线
     RECT divider{0, headerH, client.right, headerH + 1};
-    HBRUSH divBrush = CreateSolidBrush(th.divider);
-    FillRect(dc, &divider, divBrush);
-    DeleteObject(divBrush);
+    fillRect(divider, th.divider);
 
     // ---- 正文 ----
     SelectObject(dc, fontBody_);
@@ -491,14 +628,16 @@ void PopupWindow::paint(HDC dc) {
         SetTextColor(dc, th.warning);
         std::wstring msg = L"⚠ " + error_;
         DrawTextW(dc, msg.c_str(), -1, &rcText, DT_WORDBREAK | DT_NOPREFIX);
-    } else if (translation_.empty() && loading_) {
-        SetTextColor(dc, th.secondary);
-        DrawTextW(dc, original_.c_str(), -1, &rcText,
-                  DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
     } else {
-        SetTextColor(dc, th.text);
-        DrawTextW(dc, translation_.c_str(), -1, &rcText,
-                  DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+        // 用 layoutAndResize 排好的块：只画与视口相交的，不再每帧对全文 DT_CALCRECT + 绘制
+        for (const TextBlock& b : blocks_) {
+            const int top = rcText.top + b.top;
+            if (top >= clipText.bottom) break;
+            if (top + b.height <= clipText.top) continue;
+            RECT out{rcText.left, top, rcText.right, top + b.height};
+            SetTextColor(dc, b.secondary ? th.secondary : th.text);
+            DrawTextW(dc, b.text.c_str(), (int)b.text.size(), &out, kBodyTextFlags);
+        }
     }
     RestoreDC(dc, saved);
 
@@ -521,6 +660,7 @@ void PopupWindow::paint(HDC dc) {
         const unsigned speed = tidePhase_ == TidePhase::Settling ? 11u : 4u;
         const int frontier = clipText.left - px(22) + (int)((tideTick_ * speed) % (unsigned)span);
         HPEN oldPen = (HPEN)SelectObject(dc, GetStockObject(NULL_PEN));
+        HGDIOBJ oldBrush = SelectObject(dc, dcBrush);
         for (int i = 0; i < 32; ++i) {
             const int row = i % 7;
             const int trail = i / 7;
@@ -532,14 +672,19 @@ void PopupWindow::paint(HDC dc) {
             COLORREF color = highContrast_ ? th.text : (i % 3 == 0)
                 ? (dark_ ? RGB(0x39, 0xD9, 0xE8) : RGB(0x00, 0x9E, 0xC4))
                 : (dark_ ? RGB(0x98, 0x83, 0xFF) : RGB(0x6B, 0x4B, 0xE8));
-            HBRUSH dot = CreateSolidBrush(color);
-            HBRUSH old = (HBRUSH)SelectObject(dc, dot);
+            SetDCBrushColor(dc, color);
             Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
-            SelectObject(dc, old);
-            DeleteObject(dot);
         }
+        SelectObject(dc, oldBrush);
         SelectObject(dc, oldPen);
         RestoreDC(dc, saved);
+        if (searching_ && display_.empty()) {
+            SelectObject(dc, fontSmall_);
+            SetTextColor(dc, th.secondary);
+            RECT label{clipText.left, clipText.bottom - px(18), clipText.right, clipText.bottom};
+            DrawTextW(dc, i18n::Text(L"Searching the web", L"正在联网搜索"), -1, &label,
+                      DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        }
     } else if (!animationsEnabled_ && activityActive) {
         // Reduced-motion fallback. Windows can disable client-area animation
         // for accessibility, remote sessions, or the global Animation effects
@@ -548,25 +693,24 @@ void PopupWindow::paint(HDC dc) {
         SelectObject(dc, fontSmall_);
         SetTextColor(dc, th.secondary);
         RECT progress{clipText.left, clipText.bottom - px(18), clipText.right, clipText.bottom};
-        if (translation_.empty()) {
+        if (display_.empty()) {
             progress.right -= px(34);
-            DrawTextW(dc, mode_ == PopupMode::Explanation ? i18n::Text(L"Explaining", L"正在解释") : i18n::Text(L"Translating", L"正在翻译"), -1, &progress,
+            DrawTextW(dc, searching_ ? i18n::Text(L"Searching the web", L"正在联网搜索")
+                          : mode_ == PopupMode::Explanation ? i18n::Text(L"Explaining", L"正在解释") : i18n::Text(L"Translating", L"正在翻译"), -1, &progress,
                       DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         }
         const int activeDot = static_cast<int>((tideTick_ / 2) % 3);
         const int dotY = progress.top + (progress.bottom - progress.top) / 2;
         const int firstX = clipText.right - px(25);
         HPEN oldPen = (HPEN)SelectObject(dc, GetStockObject(NULL_PEN));
+        HGDIOBJ oldBrush = SelectObject(dc, dcBrush);
         for (int i = 0; i < 3; ++i) {
-            const COLORREF color = i == activeDot ? ui::Accent : th.buttonBorder;
-            HBRUSH dot = CreateSolidBrush(color);
-            HBRUSH old = (HBRUSH)SelectObject(dc, dot);
+            SetDCBrushColor(dc, i == activeDot ? ui::Accent : th.buttonBorder);
             const int radius = px(i == activeDot ? 3 : 2);
             const int x = firstX + px(i * 9);
             Ellipse(dc, x - radius, dotY - radius, x + radius + 1, dotY + radius + 1);
-            SelectObject(dc, old);
-            DeleteObject(dot);
         }
+        SelectObject(dc, oldBrush);
         SelectObject(dc, oldPen);
     }
     if (textHeight_ > viewportHeight_) {
@@ -576,9 +720,7 @@ void PopupWindow::paint(HDC dc) {
         const int maxScroll = textHeight_ - viewportHeight_;
         const int thumbY = trackTop + (trackH - thumbH) * scrollY_ / std::max(1, maxScroll);
         RECT thumb{client.right - px(5), thumbY, client.right - px(2), thumbY + thumbH};
-        HBRUSH sb = CreateSolidBrush(th.buttonBorder);
-        FillRect(dc, &thumb, sb);
-        DeleteObject(sb);
+        fillRect(thumb, th.buttonBorder);
     }
 
     // ---- 按钮 ----
@@ -591,15 +733,13 @@ void PopupWindow::paint(HDC dc) {
             int up = prominent ? 20 : 10;
             fill = RGB(std::min(255, rr + up), std::min(255, gg + up), std::min(255, bb + up));
         }
-        HBRUSH b = CreateSolidBrush(fill);
-        HPEN pen = CreatePen(PS_SOLID, 1, prominent ? fill : th.buttonBorder);
-        HGDIOBJ oldBrush = SelectObject(dc, b);
-        HGDIOBJ oldPen = SelectObject(dc, pen);
+        SetDCBrushColor(dc, fill);
+        SetDCPenColor(dc, prominent ? fill : th.buttonBorder);
+        HGDIOBJ oldBrush = SelectObject(dc, dcBrush);
+        HGDIOBJ oldPen = SelectObject(dc, dcPen);
         RoundRect(dc, r.left, r.top, r.right, r.bottom, px(ui::radius::Control), px(ui::radius::Control));
         SelectObject(dc, oldPen);
         SelectObject(dc, oldBrush);
-        DeleteObject(pen);
-        DeleteObject(b);
         SelectObject(dc, fontSmall_);
         SetTextColor(dc, prominent ? ui::AccentText : th.text);
         DrawTextW(dc, label, -1, (RECT*)&r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
@@ -607,11 +747,12 @@ void PopupWindow::paint(HDC dc) {
     if (showSwitch())
         drawButton(rcSwitch_, mode_ == PopupMode::Translation ? i18n::Text(L"📖 Explain", L"📖 解释") : i18n::Text(L"Translation", L"译文"),
                    false, hover_ == Region::Switch);
-    if (!translation_.empty() && error_.empty()) {
+    if (!display_.empty() && error_.empty()) {
         if (showListen())
             drawButton(rcListen_, speaking_ ? i18n::Text(L"■ Stop", L"■ 停止") : i18n::Text(L"🔊 Listen", L"🔊 朗读"), false, hover_ == Region::Listen);
         drawButton(rcCopy_, copiedFlash_ ? i18n::Text(L"Copied ✓", L"已复制 ✓") : i18n::Text(L"Copy", L"复制"), false, hover_ == Region::Copy);
         if (replaceVisible()) drawButton(rcReplace_, i18n::Text(L"Replace", L"替换"), true, hover_ == Region::Replace);
+        if (showHandoff()) drawButton(rcHandoff_, i18n::Text(L"Hand off ▾", L"转交 ▾"), false, hover_ == Region::Handoff);
     }
     if (!error_.empty() && onRetry)
         drawButton(rcRetry_, retryText(), true, hover_ == Region::Retry);
@@ -629,6 +770,7 @@ PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
     if (replaceVisible() && rcReplace_.right > rcReplace_.left && PtInRect(&rcReplace_, pt)) return Region::Replace;
     if (rcRetry_.right > rcRetry_.left && PtInRect(&rcRetry_, pt)) return Region::Retry;
     if (rcSwitch_.right > rcSwitch_.left && PtInRect(&rcSwitch_, pt)) return Region::Switch;
+    if (showHandoff() && rcHandoff_.right > rcHandoff_.left && PtInRect(&rcHandoff_, pt)) return Region::Handoff;
     return Region::None;
 }
 
@@ -652,6 +794,32 @@ void PopupWindow::moveDrag(POINT screenPoint) {
 void PopupWindow::endDrag() {
     dragging_ = false;
     if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
+}
+
+void PopupWindow::queueDragPoint(POINT screenPoint, bool release) {
+    if (!hwnd_) return;
+    pendingDragPoint_ = screenPoint;
+    hasPendingDrag_ = true;
+    if (release) dragReleasePending_ = true;
+    // 已有一条在排队：处理时会取到这个最新位置，不再重复投递
+    if (!dragPosted_ && PostMessageW(hwnd_, kDragMouse, 0, 0)) dragPosted_ = true;
+}
+
+void PopupWindow::applyPendingDrag() {
+    if (!hasPendingDrag_) return;
+    hasPendingDrag_ = false;
+    const POINT p = pendingDragPoint_;
+    const bool release = dragReleasePending_;
+    dragReleasePending_ = false;
+    const bool moved = p.x != lastDragPoint_.x || p.y != lastDragPoint_.y;
+    lastDragPoint_ = p;
+    if (dragging_) {
+        if (moved) moveDrag(p);
+        if (release) endDrag();
+    } else if (resizeEdge_ != kEdgeNone) {
+        if (moved) moveResize(p);
+        if (release) endResize();
+    }
 }
 
 unsigned PopupWindow::edgeAt(POINT pt) const {
@@ -737,13 +905,43 @@ void PopupWindow::showLangMenu() {
     }
 }
 
+void PopupWindow::showHandoffMenu() {
+    if (!showHandoff()) return;
+    const std::vector<PopupMenuItem> items = handoffItems();
+    if (items.empty()) return;
+    HMENU menu = CreatePopupMenu();
+    for (size_t i = 0; i < items.size(); ++i)
+        AppendMenuW(menu, MF_STRING | (items[i].enabled ? 0 : MF_GRAYED), 100 + i, items[i].label.c_str());
+    RECT wr{};
+    GetWindowRect(hwnd_, &wr);
+    POINT at{wr.left + rcHandoff_.left, wr.top + rcHandoff_.top};
+
+    // 同 showLangMenu：菜单需要前台窗口才能正常关闭
+    HWND prevFg = GetForegroundWindow();
+    menuOpen_ = true;
+    const bool hadEscHotkey = escHotkey_;
+    unregisterEscHotkey();
+    SetForegroundWindow(hwnd_);
+    UINT cmd = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_BOTTOMALIGN,
+                                    at.x, at.y, 0, hwnd_, nullptr);
+    menuOpen_ = false;
+    if (hadEscHotkey) registerEscHotkey();
+    DestroyMenu(menu);
+    if (prevFg && prevFg != hwnd_) SetForegroundWindow(prevFg);
+
+    if (cmd >= 100 && cmd < 100 + items.size()) {
+        // 先拷贝再调用：回调里可能重设 onHandoff
+        if (auto callback = onHandoff) callback((int)(cmd - 100));
+    }
+}
+
 void PopupWindow::installDismissMonitors() {
     mouseHookId_ = hooks::AddMouse([this](WPARAM event, POINT pt) {
         // A NOACTIVATE popup cannot rely on foreground mouse capture outside its
         // bounds. Forward global drag events; keep window work out of the hook.
         if (hwnd_ && (dragging_ || resizeEdge_ != kEdgeNone) &&
             (event == WM_MOUSEMOVE || event == WM_LBUTTONUP)) {
-            PostMessageW(hwnd_, kDragMouse, event, MAKELPARAM(pt.x, pt.y));
+            queueDragPoint(pt, event == WM_LBUTTONUP);
             return;
         }
         if (event != WM_LBUTTONDOWN && event != WM_RBUTTONDOWN) return;
@@ -785,17 +983,18 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd_, &ps);
-        // 双缓冲防闪烁
+        // 双缓冲防闪烁；缓冲位图常驻，只拷贝需要更新的区域
         RECT rc{};
         GetClientRect(hwnd_, &rc);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-        HBITMAP oldBmp = (HBITMAP)SelectObject(mem, bmp);
-        paint(mem);
-        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, oldBmp);
-        DeleteObject(bmp);
-        DeleteDC(mem);
+        if (HDC mem = backBuffer(dc, rc.right, rc.bottom)) {
+            const int saved = SaveDC(mem);
+            paint(mem);
+            RestoreDC(mem, saved);
+            BitBlt(dc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right - ps.rcPaint.left,
+                   ps.rcPaint.bottom - ps.rcPaint.top, mem, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
+        } else {
+            paint(dc);
+        }
         EndPaint(hwnd_, &ps);
         return 0;
     }
@@ -803,10 +1002,16 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 1;
     case WM_MOUSEMOVE: {
         if (dragging_ || resizeEdge_ != kEdgeNone) {
-            POINT c{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            ClientToScreen(hwnd_, &c);
-            if (dragging_) moveDrag(c);
-            else moveResize(c);
+            // WM_MOUSEMOVE 本身已由系统合并（队列里只保留最新位置），直接移动；
+            // 钩子转发的同一位置随后到达时因与 lastDragPoint_ 相同而跳过。
+            // 钩子已记下更新的位置时优先用它（原始输入更新）。
+            if (!hasPendingDrag_) {
+                POINT c{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ClientToScreen(hwnd_, &c);
+                pendingDragPoint_ = c;
+                hasPendingDrag_ = true;
+            }
+            applyPendingDrag();
             return 0;
         }
         if (!trackingMouse_) {
@@ -834,6 +1039,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             GetWindowRect(hwnd_, &resizeStartRect_);
             dragStartCursor_ = pt;
             ClientToScreen(hwnd_, &dragStartCursor_);
+            lastDragPoint_ = dragStartCursor_;
+            hasPendingDrag_ = dragReleasePending_ = false;
             resizeEdge_ = edge;
             SetCapture(hwnd_);
             return 0;
@@ -846,8 +1053,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             showLangMenu();
             return 0;
         case Region::Copy:
-            if (!translation_.empty()) {
-                clipboard::SetText(translation_);
+            if (!display_.empty()) {
+                clipboard::SetText(display_);
                 copiedFlash_ = true;
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 SetTimer(hwnd_, kCopiedTimer, 1200, nullptr);
@@ -855,6 +1062,9 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case Region::Listen:
             if (onSpeak) onSpeak();
+            return 0;
+        case Region::Handoff:
+            showHandoffMenu();
             return 0;
         case Region::Replace:
             if (onReplace) onReplace();
@@ -877,6 +1087,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 dragStartCursor_ = pt;
                 ClientToScreen(hwnd_, &dragStartCursor_);
                 dragStartWindow_ = {wr.left, wr.top};
+                lastDragPoint_ = dragStartCursor_;
+                hasPendingDrag_ = dragReleasePending_ = false;
                 dragging_ = true;
                 SetCapture(hwnd_);
             }
@@ -884,17 +1096,13 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
     }
     case WM_LBUTTONUP:
+        applyPendingDrag();  // 松手前先落到最后记下的位置
         if (dragging_) endDrag();
         endResize();
         return 0;
     case kDragMouse:
-        if (dragging_) {
-            moveDrag({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-            if (wp == WM_LBUTTONUP) endDrag();
-        } else if (resizeEdge_ != kEdgeNone) {
-            moveResize({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-            if (wp == WM_LBUTTONUP) endResize();
-        }
+        dragPosted_ = false;
+        applyPendingDrag();
         return 0;
     case WM_CANCELMODE:
         endDrag();
@@ -935,7 +1143,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
                 tidePhase_ = TidePhase::Complete;
                 KillTimer(hwnd_, kTideTimer);
             }
-            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+            // 潮汐点与等待提示都在正文视口内：只重绘这一块
+            if (hwnd_) InvalidateRect(hwnd_, textClip_.right > textClip_.left ? &textClip_ : nullptr, FALSE);
         }
         return 0;
     case WM_MOUSEWHEEL:
@@ -949,15 +1158,15 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_GETTEXT: {
         // 供测试读取当前译文
-        size_t n = std::min(translation_.size(), wp > 0 ? (size_t)wp - 1 : (size_t)0);
+        size_t n = std::min(display_.size(), wp > 0 ? (size_t)wp - 1 : (size_t)0);
         if (wp > 0 && lp) {
-            memcpy((wchar_t*)lp, translation_.c_str(), n * sizeof(wchar_t));
+            memcpy((wchar_t*)lp, display_.c_str(), n * sizeof(wchar_t));
             ((wchar_t*)lp)[n] = 0;
         }
         return (LRESULT)n;
     }
     case WM_GETTEXTLENGTH:
-        return (LRESULT)translation_.size();
+        return (LRESULT)display_.size();
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_HOTKEY:

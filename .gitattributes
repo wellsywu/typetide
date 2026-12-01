@@ -6,3 +6,6 @@
 *.png binary
 *.ico binary
 *.icns binary
+
+# Offline phonetics table is embedded byte-for-byte (Windows RCDATA / macOS resource): keep LF
+data/phonetics/*.tsv text eol=lf

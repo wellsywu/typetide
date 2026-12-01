@@ -1,7 +1,11 @@
+// 源文件是 UTF-8（无 BOM）；不声明时 rc.exe 按系统代码页（中文系统为 GBK）读取，
+// FileDescription 里的"—"会在任务管理器里显示成"鈥?"
+#pragma code_page(65001)
 #include <winres.h>
 #include "resource.h"
 
 IDI_APPICON ICON "..\\assets\\app.ico"
+IDR_PHONETICS_EN RCDATA "../../data/phonetics/en-us-ipa.tsv"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,1,16,0

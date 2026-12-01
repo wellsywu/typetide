@@ -6,6 +6,16 @@ enum Credentials {
     private static let cloudAPIKeyAccount = "cloud-api-key"
     /// 名词解释专用 Key（与翻译 Key 分开存放）
     private static let explainAPIKeyAccount = "explain-api-key"
+    /// 解释联网搜索服务 Key
+    private static let tavilyAPIKeyAccount = "tavily-api-key"
+    private static let bochaAPIKeyAccount = "bocha-api-key"
+
+    static func tavilyAPIKey() -> String { read(account: tavilyAPIKeyAccount) }
+    @discardableResult
+    static func saveTavilyAPIKey(_ value: String) -> Bool { save(value, account: tavilyAPIKeyAccount) }
+    static func bochaAPIKey() -> String { read(account: bochaAPIKeyAccount) }
+    @discardableResult
+    static func saveBochaAPIKey(_ value: String) -> Bool { save(value, account: bochaAPIKeyAccount) }
 
     static func cloudAPIKey() -> String { read(account: cloudAPIKeyAccount) }
 

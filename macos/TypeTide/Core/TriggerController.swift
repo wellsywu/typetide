@@ -25,6 +25,10 @@ final class TriggerController {
 
     private var streamTask: Task<Void, Never>?
     private var rewriteTask: Task<Void, Never>?
+    /// 当前阅读文本是单个单词：显示音标、朗读只读原词
+    private var currentSingleWord = false
+    /// 离线词典音标（nil = 词典没有）
+    private var currentPhonetic: String?
     private var rewriteRequestID: UInt64 = 0
 
     private(set) var readShortcutStatus: ShortcutRegistrationStatus = .inactive
@@ -174,9 +178,12 @@ final class TriggerController {
     }
 
     /// 显示读翻译弹窗并流式填充（供快捷键 / 图标 / 自动模式共用）。
-    func presentRead(text: String, element: AXUIElement?, range: CFRange?, targetOverride: Language? = nil,
+    func presentRead(text rawText: String, element: AXUIElement?, range: CFRange?, targetOverride: Language? = nil,
                      dismissOnInteraction: Bool = true) {
         let anchor = PopupPositioner.anchorRect(element: element, range: range)
+        // PDF/网页复制的句中硬换行先合并，模型拿到的是完整句子
+        let text = ReadText.normalize(rawText)
+        prepareReadText(text)
         let dir = targetOverride.map { (from: Language.detect(in: text), to: $0) }
             ?? resolveDirection(text: text, mode: AppSettings.readDirection, isWrite: false)
         SpeechService.shared.stop()   // 新翻译开始，停止之前的朗读
@@ -197,12 +204,17 @@ final class TriggerController {
     private func configureReadTranslation(_ model: TranslationPopupModel, text: String,
                                           dir: (from: Language?, to: Language)) {
         model.mode = .translation
+        let style = AppSettings.readStyle
+        let phonetic = wantsModelPhonetic(explain: false)
+        model.setReadingOptions(phonetic: currentPhonetic, parsePhoneticLine: phonetic,
+                                paragraphize: style == .readable)
         model.onShowTranslation = nil
         model.onReplace = { [weak model] in
-            guard let model, !model.translation.isEmpty else { return }
+            guard let model, !model.replaceText.isEmpty else { return }
+            let text = model.replaceText
             Task { @MainActor in
                 PopupController.shared.close()
-                await TextReplacer.replace(with: model.translation, selectAll: false)
+                await TextReplacer.replace(with: text, selectAll: false)
             }
         }
         model.onRetarget = { [weak self, weak model] newTarget in
@@ -210,7 +222,7 @@ final class TriggerController {
             self.stopPopupSpeech()
             model.targetLanguage = newTarget
             self.runTranslationStream(text: text, from: dir.from, to: newTarget,
-                                      style: .faithful, into: model)
+                                      style: style, phonetic: phonetic, into: model)
         }
         model.onExplain = { [weak self, weak model] in
             guard let self, let model else { return }
@@ -225,7 +237,7 @@ final class TriggerController {
             }
         }
         runTranslationStream(text: text, from: dir.from, to: dir.to,
-                             style: .faithful, into: model)
+                             style: style, phonetic: phonetic, into: model)
     }
 
     /// 弹窗切到解释模式；back 为 nil（快捷键直接进入）时不显示 Translation 按钮。
@@ -233,6 +245,9 @@ final class TriggerController {
         stopPopupSpeech()
         let language = nativeLanguage
         model.mode = .explanation
+        model.webStatus = WebSearchProvider.currentStatusLabel
+        let phonetic = wantsModelPhonetic(explain: true)
+        model.setReadingOptions(phonetic: currentPhonetic, parsePhoneticLine: phonetic, paragraphize: false)
         model.targetLanguage = language
         model.onReplace = nil
         model.onExplain = nil
@@ -241,9 +256,9 @@ final class TriggerController {
             guard let self, let model else { return }
             self.stopPopupSpeech()
             model.targetLanguage = newLanguage
-            self.runExplanationStream(text: text, language: newLanguage, into: model)
+            self.runExplanationStream(text: text, language: newLanguage, phonetic: phonetic, into: model)
         }
-        runExplanationStream(text: text, language: language, into: model)
+        runExplanationStream(text: text, language: language, phonetic: phonetic, into: model)
     }
 
     // MARK: - 方向决策与共用流式
@@ -288,24 +303,47 @@ final class TriggerController {
 
     /// 共用的流式翻译（读 / 改写预览 / 弹窗重定向复用）。
     private func runTranslationStream(text: String, from: Language?, to: Language,
-                                      style: RewriteStyle, into model: TranslationPopupModel) {
+                                      style: RewriteStyle, phonetic: Bool = false,
+                                      into model: TranslationPopupModel) {
         runPopupStream(into: model, emptyMessage: L10n.text("No translation returned", "未返回译文"), autoSpeak: true,
                        retry: { [weak self, weak model] in
                            guard let self, let model else { return }
-                           self.runTranslationStream(text: text, from: from, to: to, style: style, into: model)
+                           self.runTranslationStream(text: text, from: from, to: to, style: style,
+                                                     phonetic: phonetic, into: model)
                        },
-                       makeStream: { TranslationService.shared.stream(text: text, from: from, to: to, style: style) })
+                       makeStream: { TranslationService.shared.stream(text: text, from: from, to: to, style: style,
+                                                                      phonetic: phonetic) })
     }
 
     /// 共用的流式名词解释（快捷键 / 弹窗 Explain / 改解释语言复用）。
-    private func runExplanationStream(text: String, language: Language, into model: TranslationPopupModel) {
+    private func runExplanationStream(text: String, language: Language, phonetic: Bool = false,
+                                      into model: TranslationPopupModel) {
         let detail = AppSettings.explainDetail
         runPopupStream(into: model, emptyMessage: L10n.text("No explanation returned", "未返回解释"), autoSpeak: false,
                        retry: { [weak self, weak model] in
                            guard let self, let model else { return }
-                           self.runExplanationStream(text: text, language: language, into: model)
+                           self.runExplanationStream(text: text, language: language, phonetic: phonetic, into: model)
                        },
-                       makeStream: { TranslationService.shared.explain(text: text, in: language, detail: detail) })
+                       makeStream: { [weak model] in
+                           TranslationService.shared.explain(text: text, in: language, detail: detail,
+                                                             phonetic: phonetic) { status in
+                               model?.isSearching = status == .searching
+                           }
+                       })
+    }
+
+    // MARK: - 单词与音标
+
+    /// 设置当前文本的单词/音标状态（阅读、解释入口调用）
+    private func prepareReadText(_ text: String) {
+        currentSingleWord = ReadText.isSingleWord(text)
+        currentPhonetic = currentSingleWord ? Phonetics.lookup(text) : nil
+    }
+
+    /// 单词且词典没有：让模型首行输出音标（内置翻译模型不支持）
+    private func wantsModelPhonetic(explain: Bool) -> Bool {
+        guard currentSingleWord, currentPhonetic == nil else { return false }
+        return explain || AppSettings.backend != .builtIn
     }
 
     // MARK: - 写·输入改写
@@ -341,6 +379,8 @@ final class TriggerController {
                 let anchor = PopupPositioner.anchorRect(element: cap.element, range: cap.selectedRange)
                 SpeechService.shared.stop()
                 let model = PopupController.shared.show(original: cap.text, target: dir.to, anchor: anchor, onReplace: nil)
+                currentSingleWord = false  // 改写预览不做音标/分段
+                currentPhonetic = nil
                 model.onDismiss = { [weak self] in
                     self?.streamTask?.cancel()
                     self?.stopPopupSpeech()
@@ -351,11 +391,12 @@ final class TriggerController {
                 }
                 model.onReplace = { [weak self, weak model] in
                     guard let self, self.isCurrentRewrite(requestID),
-                          let model, !model.translation.isEmpty else { return }
+                          let model, !model.replaceText.isEmpty else { return }
+                    let text = model.replaceText
                     Task { @MainActor in
                         guard self.isCurrentRewrite(requestID) else { return }
                         PopupController.shared.close()
-                        await TextReplacer.replace(with: model.translation, selectAll: cap.isWholeField)
+                        await TextReplacer.replace(with: text, selectAll: cap.isWholeField)
                     }
                 }
                 model.onRetarget = { [weak self, weak model] newTarget in
@@ -406,8 +447,10 @@ final class TriggerController {
     }
 
     /// 显示解释弹窗并流式填充（快捷键直接进入，无 Translation 返回按钮）。
-    func presentExplain(text: String, element: AXUIElement?, range: CFRange?) {
+    func presentExplain(text rawText: String, element: AXUIElement?, range: CFRange?) {
         let anchor = PopupPositioner.anchorRect(element: element, range: range)
+        let text = ReadText.normalize(rawText)
+        prepareReadText(text)
         SpeechService.shared.stop()
         let model = PopupController.shared.show(original: text, target: nativeLanguage, anchor: anchor, onReplace: nil)
         model.onDismiss = { [weak self] in
@@ -460,7 +503,14 @@ final class TriggerController {
         }
         model.notice = nil
         do {
-            try SpeechService.shared.speak(model.translation, language: model.targetLanguage, source: .popup)
+            if currentSingleWord {
+                // 单词：只读原词，方便跟读（词典命中即英语，否则检测，再否则外语设置）
+                let word = model.original.trimmingCharacters(in: .whitespacesAndNewlines)
+                let language = currentPhonetic != nil ? .english : (Language.detect(in: word) ?? foreignLanguage)
+                try SpeechService.shared.speak(word, language: language, source: .popup)
+            } else {
+                try SpeechService.shared.speak(model.translation, language: model.targetLanguage, source: .popup)
+            }
         } catch {
             model.notice = error.localizedDescription
         }

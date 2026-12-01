@@ -5,6 +5,8 @@
 namespace {
 constexpr wchar_t kTarget[] = L"TypeTide/OpenAICompatibleApiKey";
 constexpr wchar_t kExplainTarget[] = L"TypeTide/ExplainApiKey";
+constexpr wchar_t kTavilyTarget[] = L"TypeTide/TavilyApiKey";
+constexpr wchar_t kBochaTarget[] = L"TypeTide/BochaApiKey";
 
 std::string load(const wchar_t* target) {
     PCREDENTIALW credential = nullptr;
@@ -41,5 +43,9 @@ std::string LoadCloudApiKey() { return load(kTarget); }
 bool SaveCloudApiKey(const std::string& key) { return save(kTarget, key); }
 std::string LoadExplainApiKey() { return load(kExplainTarget); }
 bool SaveExplainApiKey(const std::string& key) { return save(kExplainTarget, key); }
+std::string LoadTavilyApiKey() { return load(kTavilyTarget); }
+bool SaveTavilyApiKey(const std::string& key) { return save(kTavilyTarget, key); }
+std::string LoadBochaApiKey() { return load(kBochaTarget); }
+bool SaveBochaApiKey(const std::string& key) { return save(kBochaTarget, key); }
 
 } // namespace credentials

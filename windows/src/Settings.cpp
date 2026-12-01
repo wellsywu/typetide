@@ -1,9 +1,13 @@
 #include "Settings.h"
 #include "Localization.h"
 #include "PopupPlacement.h"
+#include "Speech.h"
 #include "Credentials.h"
 #include "Json.h"
 #include "Util.h"
+#include <algorithm>
+#include <atomic>
+#include <cwctype>
 #include <fstream>
 #include <sstream>
 
@@ -27,6 +31,15 @@ std::wstring Hotkey::displayString() const {
     if (GetKeyNameTextW(l, name, 64) > 0) s += name;
     else s += (wchar_t)vk;
     return s;
+}
+
+handoff::LinkSpec HandoffApp::linkSpec() const {
+    handoff::LinkSpec spec;
+    spec.address = address;
+    spec.params.push_back({promptParam, handoff::LinkVarToken(handoff::LinkVar::Prompt)});
+    if (!workspaceParam.empty()) spec.params.push_back({workspaceParam, handoff::LinkVarToken(handoff::LinkVar::Dir)});
+    spec.params.insert(spec.params.end(), extraParams.begin(), extraParams.end());
+    return spec;
 }
 
 bool Settings::hasDuplicateShortcuts() const {
@@ -149,6 +162,7 @@ void Settings::load() {
     rewritePreview = boolean("rewritePreview", rewritePreview);
     if (auto s2 = lang::StyleFromCode(str("readStyle", ""))) readStyle = *s2;
     if (auto s2 = lang::StyleFromCode(str("rewriteStyle", ""))) rewriteStyle = *s2;
+    if (rewriteStyle == RewriteStyle::Readable) rewriteStyle = RewriteStyle::Faithful;  // 易读仅用于阅读
 
     popupDismiss = str("popupDismiss", "clickOutside") == "manual" ? PopupDismiss::Manual
                                                                  : PopupDismiss::ClickOutside;
@@ -166,6 +180,10 @@ void Settings::load() {
         speechRate = rate >= 0.5 && rate <= 2.0 ? rate : 1.0;
     }
     autoSpeakTranslation = boolean("autoSpeakTranslation", autoSpeakTranslation);
+    if (root["speechLeadingSilenceMs"].type() == json::Value::Type::Number) {
+        const int ms = root["speechLeadingSilenceMs"].asInt(400);
+        speechLeadingSilenceMs = ms >= 0 && ms <= speech::kMaxLeadingSilenceMs ? ms : 400;
+    }
     speechVoices.clear();
     if (const json::Object* voices = root["speechVoices"].object())
         for (const auto& [code, id] : *voices)
@@ -195,13 +213,126 @@ void Settings::load() {
     if (explainOpenAIModel.size() > 256) explainOpenAIModel.clear();
     explainOpenAIKey = isolatedTest ? str("explainOpenAIKey", "") : credentials::LoadExplainApiKey();
     if (auto d = lang::ExplainDetailFromCode(str("explainDetail", ""))) explainDetail = *d;
+    explainWebSearch = websearch::ProviderFromCode(str("explainWebSearch", "off")).value_or(websearch::Provider::Off);
+    tavilyApiKey = isolatedTest ? str("tavilyApiKey", "") : credentials::LoadTavilyApiKey();
+    bochaApiKey = isolatedTest ? str("bochaApiKey", "") : credentials::LoadBochaApiKey();
+    if (tavilyApiKey.size() > 512) tavilyApiKey.clear();
+    if (bochaApiKey.size() > 512) bochaApiKey.clear();
+    // 转交：路径 / 名称超长或含控制字符视为无效
+    auto cleanText = [&](const char* k, size_t maxChars) {
+        std::wstring v = util::Trim(util::Widen(str(k, "")));
+        for (wchar_t c : v)
+            if (c < 0x20) return std::wstring();
+        return v.size() <= maxChars ? v : std::wstring();
+    };
+    handoffClaudeDesktop = boolean("handoffClaudeDesktop", true);
+    handoffChatGpt = boolean("handoffChatGpt", true);
+    handoffChatGptDir = cleanText("handoffChatGptDir", 1024);
+    handoffClaudeCode = boolean("handoffClaudeCode", true);
+    claudeCodePath = cleanText("claudeCodePath", 1024);
+    claudeCodeDir = cleanText("claudeCodeDir", 1024);
+    handoffCodex = boolean("handoffCodex", true);
+    codexPath = cleanText("codexPath", 1024);
+    codexDir = cleanText("codexDir", 1024);
+    handoffWorkDir = cleanText("handoffWorkDir", 1024);
+    handoffApps.clear();
+    if (const json::Array* arr = root["handoffApps"].array())
+        for (const json::Value& item : *arr) {
+            if (handoffApps.size() >= kMaxHandoffApps) break;
+            if (!item.isObject()) continue;
+            // 含控制字符或超长的字段整个丢弃
+            auto text = [](const json::Value& v, size_t maxChars) {
+                std::wstring s = v.isString() ? util::Trim(util::Widen(v.asString())) : L"";
+                for (wchar_t c : s)
+                    if (c < 0x20) return std::wstring();
+                return s.size() <= maxChars ? s : std::wstring();
+            };
+            auto field = [&](const char* k, size_t maxChars) { return text(item[k], maxChars); };
+            auto flag = [&](const char* k) { return item[k].type() == json::Value::Type::Bool && item[k].asBool(); };
+            HandoffApp app;
+            app.name = field("name", 40);
+            app.path = field("path", 1024);
+            app.autoSend = flag("autoSend");
+            // 旧版只有程序：没有 kind 时按是否填了路径判断
+            const std::string kind = item["kind"].isString() ? item["kind"].asString() : "";
+            app.kind = kind == "app" || (kind != "link" && !app.path.empty()) ? HandoffKind::App : HandoffKind::Link;
+            app.address = field("url", handoff::kMaxLinkAddressChars);
+            app.promptBrief = flag("promptBrief");
+            auto row = [&](const json::Value& p) {
+                return handoff::LinkParam{text(p["name"], handoff::kMaxLinkParamChars),
+                                          text(p["value"], handoff::kMaxLinkValueChars)};
+            };
+            if (const json::Array* extras = item["extraParams"].array()) {
+                app.promptParam = field("promptParam", handoff::kMaxLinkParamChars);
+                app.workspaceParam = field("workspaceParam", handoff::kMaxLinkParamChars);
+                app.workspace = field("workspace", 1024);
+                for (const json::Value& p : *extras) {
+                    if (app.extraParams.size() >= kMaxHandoffExtraParams) break;
+                    handoff::LinkParam r = row(p);
+                    if (!r.name.empty() || !r.value.empty()) app.extraParams.push_back(std::move(r));
+                }
+            } else {
+                // 旧格式的参数行：值为 {prompt} 的是转交提示词，{path} 的是工作空间，其余是其他参数
+                std::vector<handoff::LinkParam> rows;
+                if (const json::Array* params = item["params"].array()) {  // Plan C：「参数名 = 值」行
+                    for (const json::Value& p : *params)
+                        if (handoff::LinkParam r = row(p); !r.name.empty() || !r.value.empty()) rows.push_back(std::move(r));
+                } else {  // Plan A：每个变量一个参数名
+                    const std::pair<const char*, handoff::LinkVar> legacy[] = {
+                        {"promptParam", handoff::LinkVar::Prompt}, {"textParam", handoff::LinkVar::Text},
+                        {"dirParam", handoff::LinkVar::Dir}, {"langParam", handoff::LinkVar::Lang}};
+                    for (const auto& [key, var] : legacy)
+                        if (std::wstring name = field(key, handoff::kMaxLinkParamChars); !name.empty())
+                            rows.push_back({std::move(name), handoff::LinkVarToken(var)});
+                }
+                // Plan C 的值下拉有时把整项文字存进值（"{prompt}　转交内容…"）：变量名后跟空格即视为该变量
+                auto isVar = [](const std::wstring& value, handoff::LinkVar var) {
+                    const std::wstring token = handoff::LinkVarToken(var);
+                    return value.rfind(token, 0) == 0 &&
+                           (value.size() == token.size() || value[token.size()] == L' ' || value[token.size()] == L'\x3000');
+                };
+                for (auto& r : rows) {
+                    if (isVar(r.value, handoff::LinkVar::Prompt) && app.promptParam.empty()) app.promptParam = std::move(r.name);
+                    else if (isVar(r.value, handoff::LinkVar::Dir) && app.workspaceParam.empty()) app.workspaceParam = std::move(r.name);
+                    else if (app.extraParams.size() < kMaxHandoffExtraParams) app.extraParams.push_back(std::move(r));
+                }
+                app.workspace = field("dir", 1024);  // Plan D 的链接目标工作目录
+                // 没有 {path} 行时，值是绝对目录（X:\… 或 \\…）的参数就是工作空间（以前只能这样写固定目录）
+                if (app.workspaceParam.empty() && app.workspace.empty()) {
+                    auto isFolder = [](const std::wstring& v) {
+                        return (v.size() >= 3 && iswalpha(v[0]) && v[1] == L':' && (v[2] == L'\\' || v[2] == L'/')) ||
+                               v.rfind(L"\\\\", 0) == 0;
+                    };
+                    auto& rest = app.extraParams;
+                    if (auto it = std::find_if(rest.begin(), rest.end(),
+                                               [&](const handoff::LinkParam& p) { return !p.name.empty() && isFolder(p.value); });
+                        it != rest.end()) {
+                        app.workspaceParam = it->name;
+                        app.workspace = it->value.substr(0, 1024);
+                        rest.erase(it);
+                    }
+                }
+            }
+            // 什么都没填的目标（旧版的空槽位）不保留
+            if (app.name.empty() && app.path.empty() && app.address.empty() && app.promptParam.empty() &&
+                app.workspaceParam.empty() && app.workspace.empty() && app.extraParams.empty())
+                continue;
+            handoffApps.push_back(std::move(app));
+        }
 
     hasCompletedFirstLaunch = boolean("hasCompletedFirstLaunch", false);
     lastUpdateCheck = (long long)root["lastUpdateCheck"].asNumber(0);
     if (migratedLegacyKey) save(); // rewrite JSON without the plaintext key
 }
 
+namespace {
+std::atomic<unsigned> g_saveRevision{0};
+} // namespace
+
+unsigned Settings::revision() { return g_saveRevision.load(std::memory_order_relaxed); }
+
 bool Settings::save() const {
+    g_saveRevision.fetch_add(1, std::memory_order_relaxed);
     json::Object root;
     root["enabled"] = enabled;
     root["uiLanguage"] = i18n::NormalizeLanguage(uiLanguage);
@@ -264,6 +395,7 @@ bool Settings::save() const {
 
     root["speechRate"] = speechRate;
     root["autoSpeakTranslation"] = autoSpeakTranslation;
+    root["speechLeadingSilenceMs"] = speechLeadingSilenceMs;
     json::Object voices;
     for (const auto& [code, id] : speechVoices) voices[code] = util::Narrow(id);
     root["speechVoices"] = json::Value(std::move(voices));
@@ -282,6 +414,50 @@ bool Settings::save() const {
     else if (!credentials::SaveExplainApiKey(explainOpenAIKey)) {
         util::Log("settings: explain credential save failed (%lu)", GetLastError());
         return false;
+    }
+    root["explainWebSearch"] = websearch::ProviderCode(explainWebSearch);
+    if (isolatedTest) {
+        root["tavilyApiKey"] = tavilyApiKey;
+        root["bochaApiKey"] = bochaApiKey;
+    } else if (!credentials::SaveTavilyApiKey(tavilyApiKey) || !credentials::SaveBochaApiKey(bochaApiKey)) {
+        util::Log("settings: web search credential save failed (%lu)", GetLastError());
+        return false;
+    }
+
+    root["handoffClaudeDesktop"] = handoffClaudeDesktop;
+    root["handoffChatGpt"] = handoffChatGpt;
+    root["handoffChatGptDir"] = util::Narrow(handoffChatGptDir);
+    root["handoffClaudeCode"] = handoffClaudeCode;
+    root["claudeCodePath"] = util::Narrow(claudeCodePath);
+    root["claudeCodeDir"] = util::Narrow(claudeCodeDir);
+    root["handoffCodex"] = handoffCodex;
+    root["codexPath"] = util::Narrow(codexPath);
+    root["codexDir"] = util::Narrow(codexDir);
+    root["handoffWorkDir"] = util::Narrow(handoffWorkDir);
+    {
+        json::Array slots;
+        for (const auto& app : handoffApps) {
+            json::Object o;
+            o["name"] = util::Narrow(app.name);
+            o["path"] = util::Narrow(app.path);
+            o["autoSend"] = app.autoSend;
+            o["kind"] = app.kind == HandoffKind::App ? "app" : "link";
+            o["url"] = util::Narrow(app.address);
+            o["promptParam"] = util::Narrow(app.promptParam);
+            o["promptBrief"] = app.promptBrief;
+            o["workspaceParam"] = util::Narrow(app.workspaceParam);
+            o["workspace"] = util::Narrow(app.workspace);
+            json::Array extras;  // 有这个数组 = Plan E 格式（读入时据此区分旧格式）
+            for (const auto& p : app.extraParams) {
+                json::Object row;
+                row["name"] = util::Narrow(p.name);
+                row["value"] = util::Narrow(p.value);
+                extras.push_back(json::Value(std::move(row)));
+            }
+            o["extraParams"] = json::Value(std::move(extras));
+            slots.push_back(json::Value(std::move(o)));
+        }
+        root["handoffApps"] = json::Value(std::move(slots));
     }
 
     root["hasCompletedFirstLaunch"] = hasCompletedFirstLaunch;

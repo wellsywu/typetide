@@ -24,6 +24,10 @@ Result PostStream(const std::wstring& url,
                   const std::function<void(const char* data, size_t len)>& onChunk,
                   const std::atomic<bool>& cancel);
 
+/// 一次性 POST（响应体缓冲到 Result::body），timeoutMs 同时用于解析/连接/发送/接收
+Result Post(const std::wstring& url, const std::string& body, const std::wstring& extraHeaders,
+            int timeoutMs, const std::atomic<bool>& cancel);
+
 /// 一次性 GET（用于版本检查等小请求）
 Result Get(const std::wstring& url, const std::wstring& extraHeaders = L"");
 

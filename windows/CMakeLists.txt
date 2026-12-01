@@ -19,6 +19,11 @@ add_executable(TypeTide WIN32
     src/Keyboard.cpp
     src/Http.cpp
     src/Translator.cpp
+    src/WebSearch.cpp
+    src/Handoff.cpp
+    src/HandoffLaunch.cpp
+    src/ReadText.cpp
+    src/Phonetics.cpp
     src/BuiltInModel.cpp
     src/OllamaModels.cpp
     src/CrashDump.cpp
@@ -38,16 +43,23 @@ add_executable(TypeTide WIN32
     src/SelfTest.cpp
     tests/PopupPlacementSelfTests.cpp
     tests/ExplainSelfTests.cpp
+    tests/WebSearchSelfTests.cpp
+    tests/HandoffSelfTests.cpp
     tests/LocalizationSelfTests.cpp
     tests/SettingsLocalizationSelfTests.cpp
     tests/ThemedButtonSelfTests.cpp
     tests/LoggerSelfTests.cpp
     tests/ElevationSelfTests.cpp
+    tests/ReadTextSelfTests.cpp
     src/TypeTide.rc
     src/TypeTide.manifest
 )
 
 target_include_directories(TypeTide PRIVATE src tests)
+
+# RCDATA 内嵌的离线音标表：表变了要重新编译资源
+set_source_files_properties(src/TypeTide.rc PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/../data/phonetics/en-us-ipa.tsv")
 
 target_compile_definitions(TypeTide PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN

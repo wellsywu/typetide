@@ -37,6 +37,7 @@ enum class RewriteStyle {
     Formal,
     Casual,
     Polished,
+    Readable,  // 仅用于阅读翻译：地道、拆长句、分段（内置模型按 Faithful 处理）
 };
 
 /// 名词解释详略

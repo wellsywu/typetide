@@ -41,6 +41,8 @@ Name: "autostart"; Description: "Start TypeTide when I sign in"; GroupDescriptio
 [Files]
 Source: "..\build\TypeTide.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\build\llama\*"; DestDir: "{app}\llama"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 离线音标表（内嵌在 exe）来自 CMUdict，BSD 许可要求随二进制附带声明
+Source: "..\..\data\phonetics\CMUDICT-LICENSE"; DestDir: "{app}\licenses"; DestName: "CMUDICT-LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\TypeTide"; Filename: "{app}\TypeTide.exe"

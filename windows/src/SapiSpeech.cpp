@@ -51,12 +51,7 @@ public:
 
     Engine engine() const override { return Engine::System; }
 
-    std::vector<Voice> voices() override {
-        std::vector<Voice> result;
-        for (const wchar_t* category : {SPCAT_VOICES, kOneCoreVoices})
-            enumerate(category, result);
-        return result;
-    }
+    std::vector<Voice> voices() override { return EnumerateSystemVoices(); }
 
     bool speak(const Request& request, std::wstring* error) override {
         if (!ensureVoice(error)) return false;
@@ -80,6 +75,12 @@ public:
             return false;
         }
         voice_->SetRate(SapiRate(request.rate));
+
+        // 蓝牙耳机等输出设备空闲后重新出声要几百毫秒，期间的音频会丢（单词前半截读不出来）。
+        // 先排一段静音让设备醒来；标记由 SilenceMarkup 生成、只含数字，与选中文字无关。
+        // 静音流不登记到 streams_，它的事件 id 为 0，Service 会忽略。
+        const std::wstring silence = SilenceMarkup(request.leadingSilenceMs);
+        if (!silence.empty()) voice_->Speak(silence.c_str(), SPF_ASYNC | SPF_IS_XML, nullptr);
 
         ULONG stream = 0;
         // SPF_IS_NOT_XML：选中文字绝不能被当作 SAPI XML/SSML 标记解析
@@ -156,6 +157,7 @@ private:
         ev = SPEVENT{};
     }
 
+public:
     static void enumerate(const wchar_t* categoryId, std::vector<Voice>& out) {
         ISpObjectTokenCategory* category = nullptr;
         IEnumSpObjectTokens* tokens = nullptr;
@@ -193,6 +195,7 @@ private:
         release(category);
     }
 
+private:
     HWND hwnd_;
     UINT msg_;
     ISpVoice* voice_ = nullptr;
@@ -203,6 +206,13 @@ private:
 
 std::unique_ptr<Provider> MakeSapiProvider(HWND notifyWindow, UINT notifyMessage) {
     return std::make_unique<SapiProvider>(notifyWindow, notifyMessage);
+}
+
+std::vector<Voice> EnumerateSystemVoices() {
+    std::vector<Voice> result;
+    for (const wchar_t* category : {SPCAT_VOICES, kOneCoreVoices})
+        SapiProvider::enumerate(category, result);
+    return result;
 }
 
 } // namespace speech

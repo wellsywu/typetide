@@ -14,8 +14,9 @@
 #include <string>
 #include <vector>
 
-/// 请求任务：翻译，或名词解释（解释走独立的模型配置档与提示词）
-enum class TranslationTask { Translate, Explain };
+/// 请求任务：翻译；名词解释（解释走独立的模型配置档与提示词）；
+/// 转交精简（把原文 + 解释整理成调研简报，text = handoff::CondenseInput，用解释配置档，不缓存）
+enum class TranslationTask { Translate, Explain, Condense };
 
 struct TranslationRequest {
     std::wstring text;
@@ -24,6 +25,9 @@ struct TranslationRequest {
     RewriteStyle style = RewriteStyle::Faithful;
     TranslationTask task = TranslationTask::Translate;
     ExplainDetail detail = ExplainDetail::Concise;
+    bool phonetic = false;  // 单词且离线词典查不到：要求模型首行输出 /IPA/
+    std::string webContext;  // 解释：联网搜索结果（websearch::FormatResults），空 = 未联网；由 Stream 内部填充
+    bool suggestWebSearch = false;  // 解释且未联网：模型不了解时建议开启联网搜索；由 Stream 内部填充
 };
 
 namespace translator {
@@ -51,21 +55,37 @@ ModelProfile TranslationProfile(const Settings& s);
 /// 空字段沿用翻译设置；翻译 Key 只在 base URL 相同时沿用。
 std::optional<ModelProfile> ResolveExplainProfile(const Settings& s, std::wstring* error);
 
+/// 解释联网搜索配置快照（主线程调用）
+websearch::Config WebSearchConfig(const Settings& s);
+
 /// 超过该字符数按"段落"解释（提取关键术语）
 constexpr size_t kExplainPassageThreshold = 120;
 /// 解释提示词（与 macOS ExplainPrompt 逐字一致）
-std::string ExplainSystemPrompt(Language language, ExplainDetail detail, const std::wstring& text);
-std::string ExplainPlainPrompt(const std::wstring& text, Language language, ExplainDetail detail);
+/// webSearch = 用户内容里附带了联网搜索结果；suggestWebSearch = 未联网，模型不了解时建议开启联网
+std::string ExplainSystemPrompt(Language language, ExplainDetail detail, const std::wstring& text,
+                                bool phonetic = false, bool webSearch = false, bool suggestWebSearch = false);
+/// 解释的用户内容：无搜索结果时就是原文；有结果时 "Web search results:\n…\n\nText:\n原文"
+std::string ExplainUserContent(const std::wstring& text, const std::string& webContext);
+std::string ExplainPlainPrompt(const std::wstring& text, Language language, ExplainDetail detail,
+                               bool phonetic = false, const std::string& webContext = {},
+                               bool suggestWebSearch = false);
 
 /// 提示词构造（与 macOS TranslationPrompt 保持一致）
-std::string SystemPrompt(Language target, std::optional<Language> source, RewriteStyle style);
-std::string PlainPrompt(const std::wstring& text, Language target, std::optional<Language> source, RewriteStyle style);
+std::string SystemPrompt(Language target, std::optional<Language> source, RewriteStyle style,
+                         bool phonetic = false);
+std::string PlainPrompt(const std::wstring& text, Language target, std::optional<Language> source,
+                        RewriteStyle style, bool phonetic = false);
 
 using DeltaFn = std::function<void(uint64_t reqId, const std::wstring& delta)>;
 using DoneFn = std::function<void(uint64_t reqId, bool ok, const std::wstring& error)>;
 
+/// 流式请求的阶段状态（工作线程回调）
+enum class StreamStatus { Searching, Generating };
+using StatusFn = std::function<void(uint64_t reqId, StreamStatus status)>;
+
 /// 发起流式翻译，返回请求 id。命中缓存时同步回调全文 + 完成。
-uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone);
+/// 解释且开启联网搜索时先搜索（onStatus 报告阶段），结果末尾追加来源；联网解释不写缓存。
+uint64_t Stream(const TranslationRequest& req, DeltaFn onDelta, DoneFn onDone, StatusFn onStatus = nullptr);
 
 /// 取消某个请求（对应流式任务尽快退出，不再回调）
 void Cancel(uint64_t reqId);

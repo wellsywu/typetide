@@ -15,6 +15,9 @@ struct ExplainSettingsView: View {
     @AppStorage(AppSettings.Keys.explainOpenAIModel) private var openAIModel = ""
     @AppStorage(AppSettings.Keys.backend) private var translationBackendRaw = TranslationBackend.builtIn.rawValue
     @State private var openAIKey = AppSettings.explainOpenAIKey
+    @AppStorage(AppSettings.Keys.explainWebSearch) private var webSearchRaw = WebSearchProvider.off.rawValue
+    @State private var tavilyKey = AppSettings.tavilyAPIKey
+    @State private var bochaKey = AppSettings.bochaAPIKey
 
     var body: some View {
         Form {
@@ -76,9 +79,45 @@ struct ExplainSettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                SettingsNote(text: L10n.text("Concise: definition, meaning in context, one example. Detailed: adds word origin, related terms and more examples.", "简洁：定义、上下文含义及一个例句。详细：增加词源、相关词语及更多例句。"))
+                SettingsNote(text: L10n.text("Concise: a term's meaning and background; for a passage, its key terms, what it means and its impact. Detailed: goes deeper — history, related concepts, short- and long-term impact.", "简洁：术语的含义与背景；段落的关键术语、内容解读与影响。详细：更深入——来历、相关概念、短期与长期影响。"))
             } header: {
                 SettingsSectionHeader(symbol: "text.alignleft", color: .blue, title: L10n.text("Explanation detail", "解释详略"))
+            }
+
+            Section {
+                Picker(L10n.text("Search service", "搜索服务"), selection: $webSearchRaw) {
+                    ForEach(WebSearchProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if let provider = WebSearchProvider(rawValue: webSearchRaw), let page = provider.apiKeyPage {
+                    Link(provider == .tavily ? L10n.text("Get a Tavily API key ↗", "获取 Tavily API 密钥 ↗")
+                                             : L10n.text("Get a Bocha API key ↗", "获取博查 API 密钥 ↗"),
+                         destination: page)
+                }
+                if webSearchRaw == WebSearchProvider.tavily.rawValue {
+                    SecureField(L10n.text("Tavily API Key", "Tavily API 密钥"), text: $tavilyKey)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: tavilyKey) { _, value in
+                            AppSettings.tavilyAPIKey = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                } else if webSearchRaw == WebSearchProvider.bocha.rawValue {
+                    SecureField(L10n.text("Bocha API Key", "博查 API 密钥"), text: $bochaKey)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: bochaKey) { _, value in
+                            AppSettings.bochaAPIKey = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                }
+                if webSearchRaw == WebSearchProvider.off.rawValue {
+                    SettingsNote(text: L10n.text("Explanations use only the model's own knowledge, which may be out of date.", "解释只依赖模型自身知识，可能不是最新的。"))
+                } else {
+                    SettingsNote(text: L10n.text("Before each explanation, the selected text is sent to this search service; the results and the text then go to the explanation model.", "每次解释前，选中的文本会发送给该搜索服务，搜索结果与原文再交给解释模型。"),
+                                 symbol: "exclamationmark.shield.fill", tint: .orange)
+                }
+            } header: {
+                SettingsSectionHeader(symbol: "globe", color: .teal, title: L10n.text("Web search", "联网搜索"),
+                                      subtitle: L10n.text("Up-to-date facts for explanations", "让解释用上最新信息"))
             }
         }
         .settingsPage(L10n.text("Explain", "解释"))

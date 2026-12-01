@@ -25,8 +25,23 @@ final class TranslationPopupModel: ObservableObject {
     }
 
     @Published var original: String
-    @Published var translation: String = ""
+    /// 显示中的正文（去掉模型首行音标、按需分段）：Copy / 朗读 / 空结果判断用
+    @Published private(set) var translation: String = ""
+    /// 显示在正文上方的音标（词典优先，其次模型首行）
+    @Published private(set) var phonetic: String?
+    /// 原地替换用：去掉音标行、不额外分段，保持原选区结构
+    private(set) var replaceText = ""
+    private var rawTranslation = ""
+    private var dictPhonetic: String?
+    private var modelPhonetic: String?
+    private var parsesPhoneticLine = false
+    private var paragraphizes = false
+    private var finished = false
     @Published var isLoading: Bool = true
+    /// 解释前联网搜索中（等待区显示"正在联网搜索"）
+    @Published var isSearching = false
+    /// 解释模式标题里的联网状态（nil = 不显示）
+    @Published var webStatus: String?
     @Published var errorText: String?
     @Published private(set) var tidePhase: TidePhase = .waiting
     /// 当前目标语言（弹窗顶部可改选，触发 onRetarget 重新翻译）
@@ -60,9 +75,40 @@ final class TranslationPopupModel: ObservableObject {
         self.targetLanguage = target
     }
 
+    /// 阅读选项（新弹窗默认关闭；切换翻译/解释时重设）。
+    /// phonetic = 词典音标；parsePhoneticLine = 模型首行是 /IPA/；paragraphize = 长段分段兜底
+    func setReadingOptions(phonetic: String?, parsePhoneticLine: Bool, paragraphize: Bool) {
+        dictPhonetic = phonetic
+        parsesPhoneticLine = parsePhoneticLine
+        paragraphizes = paragraphize
+        refreshDisplay()
+    }
+
+    private func refreshDisplay() {
+        var body = rawTranslation
+        if parsesPhoneticLine {
+            let split = ReadText.splitPhoneticLine(rawTranslation, finished: finished)
+            if split.pending {
+                body = ""  // 首行可能是还没写完的音标：先不显示
+            } else {
+                if !split.phonetic.isEmpty { modelPhonetic = split.phonetic }
+                body = split.body
+            }
+        }
+        replaceText = body
+        let display = paragraphizes ? ReadText.paragraphize(body, streaming: !finished) : body
+        if translation != display { translation = display }
+        let shown = dictPhonetic ?? modelPhonetic
+        if phonetic != shown { phonetic = shown }
+    }
+
     func resetTranslation() {
-        translation = ""
+        rawTranslation = ""
+        modelPhonetic = nil
+        finished = false
+        refreshDisplay()
         isLoading = true
+        isSearching = false
         errorText = nil
         notice = nil
         tidePhase = .waiting
@@ -70,12 +116,15 @@ final class TranslationPopupModel: ObservableObject {
 
     func appendTranslation(_ delta: String) {
         guard !delta.isEmpty else { return }
-        translation += delta
+        rawTranslation += delta
+        refreshDisplay()
         isLoading = false
         tidePhase = .flowing
     }
 
     func finishTranslation() {
+        finished = true
+        refreshDisplay()  // 完成后：未闭合的音标行、末尾小段按最终文本处理
         isLoading = false
         tidePhase = translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? .failed : .settling
@@ -141,9 +190,14 @@ struct TranslationPopupView: View {
                 .scaledToFit()
                 .frame(width: 14, height: 14)
                 .foregroundStyle(TypeTideTheme.accent)
-            Text(model.mode == .explanation ? L10n.text("TypeTide · Explain", "TypeTide · 解释") : "TypeTide")
+            // 解释模式标题带联网状态：TypeTide · 解释 · 已联网 / 未联网 / 联网未配置
+            Text(model.mode == .explanation
+                 ? L10n.text("TypeTide · Explain", "TypeTide · 解释") + (model.webStatus.map { " · " + $0 } ?? "")
+                 : "TypeTide")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
             Spacer()
             targetMenu
             Button {
@@ -329,6 +383,12 @@ private struct TideTranslationText: View {
     @ObservedObject var model: TranslationPopupModel
     let reduceMotion: Bool
 
+    static func paragraphs(_ text: String) -> [String] {
+        text.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .newlines) }
+            .filter { !$0.isEmpty }
+    }
+
     private var isMoving: Bool {
         switch model.tidePhase {
         case .waiting, .flowing, .settling: true
@@ -338,15 +398,28 @@ private struct TideTranslationText: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Group {
+            VStack(alignment: .leading, spacing: 7) {
+                if let phonetic = model.phonetic {
+                    Text(phonetic)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 if model.translation.isEmpty {
                     Text(model.original)
                         .foregroundStyle(.secondary.opacity(0.48))
+                    if model.isSearching {
+                        Label(L10n.text("Searching the web", "正在联网搜索"), systemImage: "globe")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
-                    Text(model.translation)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .transition(.opacity)
+                    // 按空行拆段，段间留白（与 Windows 半行段距一致）
+                    ForEach(Array(Self.paragraphs(model.translation).enumerated()), id: \.offset) { _, paragraph in
+                        Text(paragraph)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                    }
+                    .transition(.opacity)
                 }
             }
             .font(.system(size: 14))
@@ -368,7 +441,8 @@ private struct TideTranslationText: View {
         .frame(minHeight: 24)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(model.translation.isEmpty
-            ? (model.mode == .explanation ? L10n.text("Explaining", "正在解释") : L10n.text("Translating", "正在翻译"))
+            ? (model.isSearching ? L10n.text("Searching the web", "正在联网搜索")
+               : model.mode == .explanation ? L10n.text("Explaining", "正在解释") : L10n.text("Translating", "正在翻译"))
             : (model.mode == .explanation ? L10n.text("Explanation", "解释") : L10n.text("Translation", "译文")))
         .accessibilityValue(model.translation.isEmpty ? model.original : model.translation)
         .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeInOut(duration: 0.28),

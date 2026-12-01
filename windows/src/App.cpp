@@ -1,10 +1,13 @@
 #include "App.h"
 #include "Localization.h"
+#include "Handoff.h"
 #include "Hooks.h"
 #include "LocalDiagnostics.h"
 #include "Logger.h"
 #include "OllamaModels.h"
+#include "Phonetics.h"
 #include "PopupWindow.h"
+#include "ReadText.h"
 #include "SelectionIcon.h"
 #include "SelectionMonitor.h"
 #include "Settings.h"
@@ -350,28 +353,45 @@ void App::presentRead(const capture::Capture& cap, std::optional<Language> targe
     if (rejectIfTooLong(cap)) return;
     const Settings& s = Settings::shared();
     RECT anchor = cap.hasAnchor ? cap.anchor : capture::CursorAnchor();
-    Direction dir = targetOverride ? Direction{lang::Detect(cap.text), *targetOverride}
-                                   : resolveDirection(cap.text, s.readDirection, false);
+    // PDF/网页复制的句中硬换行先合并，模型拿到的是完整句子
+    const std::wstring text = readtext::Normalize(cap.text);
+    Direction dir = targetOverride ? Direction{lang::Detect(text), *targetOverride}
+                                   : resolveDirection(text, s.readDirection, false);
 
     currentSource_ = dir.from;
-    currentText_ = cap.text;
+    prepareReadText(text);
     currentStyle_ = s.readStyle;
     currentReplaceSelectAll_ = false;
 
     speech::Service::shared().stop();  // 新翻译开始，停止之前的朗读
     PopupWindow& popup = PopupWindow::shared();
-    popup.show(cap.text, dir.to, anchor, /*showReplace=*/true);
+    popup.show(text, dir.to, anchor, /*showReplace=*/true);
     configureReadTranslation();
 
-    startStream(cap.text, dir.from, dir.to, s.readStyle);
+    startStream(text, dir.from, dir.to, s.readStyle);
+}
+
+void App::prepareReadText(const std::wstring& text) {
+    currentText_ = text;
+    currentSingleWord_ = readtext::IsSingleWord(text);
+    currentPhonetic_.clear();
+    if (currentSingleWord_)
+        if (auto ipa = phonetics::Lookup(util::Trim(text))) currentPhonetic_ = *ipa;
+}
+
+bool App::wantsModelPhonetic(TranslationTask task) const {
+    if (!currentSingleWord_ || !currentPhonetic_.empty()) return false;
+    return task == TranslationTask::Explain || Settings::shared().backend != TranslationBackend::BuiltIn;
 }
 
 void App::configureReadTranslation() {
     PopupWindow& popup = PopupWindow::shared();
     popup.setMode(PopupMode::Translation);
+    popup.setReadingOptions(currentPhonetic_, wantsModelPhonetic(TranslationTask::Translate),
+                            currentStyle_ == RewriteStyle::Readable);
     popup.onShowTranslation = nullptr;
     popup.onReplace = [this] {
-        std::wstring t = PopupWindow::shared().translation();
+        std::wstring t = PopupWindow::shared().replaceText();
         if (util::Trim(t).empty()) return;
         bool selectAll = currentReplaceSelectAll_;
         PopupWindow::shared().close();
@@ -413,8 +433,16 @@ void App::configureReadTranslation() {
 
 void App::configureExplanation(std::function<void()> backToTranslation) {
     PopupWindow& popup = PopupWindow::shared();
-    const Language language = Settings::shared().nativeLanguage;
+    const Settings& s = Settings::shared();
+    const Language language = s.nativeLanguage;
     popup.setMode(PopupMode::Explanation);
+    {
+        const websearch::Config search = translator::WebSearchConfig(s);
+        popup.setWebStatus(!search.enabled() ? i18n::Text(L"No web search", L"未联网")
+                           : search.apiKey.empty() ? i18n::Text(L"Web search not set up", L"联网未配置")
+                           : i18n::Text(L"Web search on", L"已联网"));
+    }
+    popup.setReadingOptions(currentPhonetic_, wantsModelPhonetic(TranslationTask::Explain), false);
     popup.setTarget(language);
     popup.resetForRetranslate();
     popup.onExplain = nullptr;
@@ -437,18 +465,163 @@ void App::configureExplanation(std::function<void()> backToTranslation) {
     popup.onClosed = [this] {
         translator::Cancel(currentReq_);
         stopPopupSpeech();
+        cancelHandoff();
     };
+    popup.handoffItems = [this] { return handoffMenu(); };
+    popup.onHandoff = [this](int index) { startHandoff(index); };
     startExplainStream(currentText_, language);
 }
 
+// ---------- 解释转交 ----------
+
+std::vector<PopupMenuItem> App::handoffMenu() {
+    handoffTargets_ = handofflaunch::Targets(Settings::shared());
+    std::vector<PopupMenuItem> items;
+    for (const auto& t : handoffTargets_) {
+        std::wstring label = t.label;
+        switch (t.reason) {
+        case handofflaunch::Unavailable::ProgramMissing: label += i18n::Text(L" (program not found)", L"（找不到程序）"); break;
+        case handofflaunch::Unavailable::BadLink: label += i18n::Text(L" (check the link settings)", L"（链接设置有误）"); break;
+        case handofflaunch::Unavailable::NotInstalled: label += i18n::Text(L" (not installed)", L"（未检测到）"); break;
+        default: break;
+        }
+        items.push_back({label, t.available});
+    }
+    items.push_back({i18n::Text(L"Hand-off settings…", L"转交设置…"), true});
+    return items;
+}
+
+void App::cancelHandoff() {
+    if (pendingHandoff_) translator::Cancel(condenseReq_);
+    pendingHandoff_.reset();
+}
+
+void App::startHandoff(int index) {
+    if (index < 0) return;
+    if ((size_t)index >= handoffTargets_.size()) {
+        SettingsWindow::openExplainPage(hwnd_);
+        return;
+    }
+    cancelHandoff();
+    PopupWindow& popup = PopupWindow::shared();
+    PendingHandoff pending;
+    pending.id = ++handoffSeq_;
+    pending.target = handoffTargets_[(size_t)index];
+    pending.language = popup.target();
+    pending.fullText = handoff::FullText(pending.language, currentText_, popup.translation());
+    // 目标自己的目录 → 默认工作目录 → ~/.typetide（用得到目录时才取，此时才创建）
+    if (handofflaunch::UsesWorkDir(pending.target))
+        pending.workDir = handofflaunch::WorkDir(pending.target.dir, Settings::shared().handoffWorkDir, true);
+
+    handofflaunch::Job job{pending.target, {}, {}, pending.workDir};
+    if (pending.target.kind == handofflaunch::Kind::App) {
+        job.payload = pending.fullText;
+        launchHandoff(std::move(job));
+        return;
+    }
+    if (handofflaunch::IsLink(pending.target.kind)) {
+        using handoff::LinkVar;
+        handoff::LinkValues& values = pending.linkValues;
+        values[LinkVar::Text] = handoff::LinkText(currentText_);
+        values[LinkVar::Dir] = pending.workDir;
+        values[LinkVar::Lang] = util::Widen(lang::Code(pending.language));
+        const bool sendsPrompt = handoff::LinkUses(pending.target.link, LinkVar::Prompt);
+        if (!sendsPrompt || !pending.target.promptBrief) {
+            handoff::LinkValues full = values;
+            full[LinkVar::Prompt] = pending.fullText;
+            std::wstring url = handoff::BuildLink(pending.target.link, full);
+            if (url.size() <= handoff::kMaxUrlChars) {
+                job.payload = std::move(url);
+                launchHandoff(std::move(job));
+                return;
+            }
+            if (!sendsPrompt) {  // 不带内容仍超长（目录太长）：无法兜底
+                popup.setNotice(i18n::Text(L"The link is too long to open.", L"链接过长，无法打开。"));
+                return;
+            }
+        }
+        // 选了精简简报，或链接放不下全文：先精简
+    }
+
+    // 用解释模型把原文 + 解释整理成简报（不缓存）
+    TranslationRequest req{handoff::CondenseInput(currentText_, popup.translation()), std::nullopt,
+                           pending.language, RewriteStyle::Faithful};
+    req.task = TranslationTask::Condense;
+    const uint64_t id = pending.id;
+    pendingHandoff_ = std::move(pending);
+    popup.setNotice(i18n::Text(L"Summarizing for hand-off…", L"正在整理交接内容…"));
+    auto text = std::make_shared<std::wstring>();
+    auto mu = std::make_shared<std::mutex>();
+    HWND hwnd = hwnd_;
+    condenseReq_ = translator::Stream(
+        req,
+        [text, mu](uint64_t, const std::wstring& delta) {
+            std::lock_guard lock(*mu);
+            *text += delta;
+        },
+        [text, mu, hwnd, id](uint64_t, bool ok, const std::wstring& error) {
+            std::wstring out;
+            {
+                std::lock_guard lock(*mu);
+                out = ok ? *text : error;
+            }
+            auto* msg = new CondenseMsg{ok, std::move(out)};
+            if (!PostMessageW(hwnd, WM_APP_HANDOFF_CONDENSED, (WPARAM)id, (LPARAM)msg)) delete msg;
+        });
+}
+
+void App::onHandoffCondensed(uint64_t id, const CondenseMsg& msg) {
+    if (!pendingHandoff_ || pendingHandoff_->id != id) return;  // 已取消或被新的转交取代
+    const PendingHandoff pending = std::move(*pendingHandoff_);
+    pendingHandoff_.reset();
+    PopupWindow& popup = PopupWindow::shared();
+    const std::wstring brief = util::Trim(msg.text);
+    if (!msg.ok || brief.empty()) {
+        if (popup.isVisible())
+            popup.setNotice(i18n::Text(L"Couldn't summarize for hand-off: ", L"整理交接内容失败：") +
+                            (msg.ok ? std::wstring(i18n::Text(L"empty result", L"结果为空")) : msg.text));
+        return;
+    }
+    handofflaunch::Job job{pending.target, {}, {}, pending.workDir};
+    if (handofflaunch::IsLink(pending.target.kind)) {
+        handoff::LinkValues values = pending.linkValues;
+        values[handoff::LinkVar::Prompt] = handoff::BriefText(pending.language, brief);
+        std::wstring url = handoff::BuildLink(pending.target.link, values);
+        if (url.size() > handoff::kMaxUrlChars) {
+            // 简报仍放不下：复制全文，不带内容打开（用到 {prompt} 的行不传，其余照传）
+            values[handoff::LinkVar::Prompt].clear();
+            url = handoff::BuildLink(pending.target.link, values);
+            job.clipboardText = pending.fullText;
+        }
+        if (url.size() > handoff::kMaxUrlChars) {
+            if (popup.isVisible()) popup.setNotice(i18n::Text(L"The link is too long to open.", L"链接过长，无法打开。"));
+            return;
+        }
+        job.payload = std::move(url);
+    } else {
+        job.payload = handoff::CliPrompt(pending.language, brief);
+    }
+    launchHandoff(std::move(job));
+}
+
+void App::launchHandoff(handofflaunch::Job job) {
+    PopupWindow& popup = PopupWindow::shared();
+    if (popup.isVisible())
+        popup.setNotice(i18n::Text(L"Opening ", L"正在打开 ") + job.target.label + L"…");
+    handofflaunch::RunAsync(std::move(job), hwnd_, WM_APP_HANDOFF_DONE);
+}
+
 void App::startStream(const std::wstring& text, std::optional<Language> from, Language to, RewriteStyle style) {
-    startRequest({text, from, to, style});
+    TranslationRequest req{text, from, to, style};
+    req.phonetic = wantsModelPhonetic(TranslationTask::Translate);
+    startRequest(req);
 }
 
 void App::startExplainStream(const std::wstring& text, Language language) {
     TranslationRequest req{text, std::nullopt, language, RewriteStyle::Faithful};
     req.task = TranslationTask::Explain;
     req.detail = Settings::shared().explainDetail;  // 主线程读设置
+    req.phonetic = wantsModelPhonetic(TranslationTask::Explain);
     startRequest(req);
 }
 
@@ -465,6 +638,9 @@ void App::startRequest(const TranslationRequest& req) {
             auto* payload = new DoneMsg{ok, error};
             if (!PostMessageW(hwnd, WM_APP_TR_DONE, (WPARAM)id, (LPARAM)payload))
                 delete payload;
+        },
+        [hwnd](uint64_t id, translator::StreamStatus status) {
+            PostMessageW(hwnd, WM_APP_TR_STATUS, (WPARAM)id, (LPARAM)status);
         });
 }
 
@@ -521,6 +697,8 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
         RECT anchor = cap->hasAnchor ? cap->anchor : capture::CursorAnchor();
         currentSource_ = dir.from;
         currentText_ = cap->text;
+        currentSingleWord_ = false;  // 改写预览不做音标/分段
+        currentPhonetic_.clear();
         currentStyle_ = s.rewriteStyle;
         currentReplaceSelectAll_ = cap->isWholeField;
 
@@ -530,7 +708,7 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
         popup.onExplain = nullptr;  // 改写预览不提供解释
         popup.onShowTranslation = nullptr;
         popup.onReplace = [this] {
-            std::wstring t = PopupWindow::shared().translation();
+            std::wstring t = PopupWindow::shared().replaceText();
             if (util::Trim(t).empty()) return;
             bool selectAll = currentReplaceSelectAll_;
             PopupWindow::shared().close();
@@ -631,11 +809,12 @@ void App::handleExplain() {
 void App::presentExplain(const capture::Capture& cap) {
     if (rejectIfTooLong(cap)) return;
     RECT anchor = cap.hasAnchor ? cap.anchor : capture::CursorAnchor();
-    currentText_ = cap.text;
+    const std::wstring text = readtext::Normalize(cap.text);
+    prepareReadText(text);
     currentSource_ = std::nullopt;
     currentReplaceSelectAll_ = false;
     speech::Service::shared().stop();  // 新请求开始，停止之前的朗读
-    PopupWindow::shared().show(cap.text, Settings::shared().nativeLanguage, anchor, /*showReplace=*/false);
+    PopupWindow::shared().show(text, Settings::shared().nativeLanguage, anchor, /*showReplace=*/false);
     configureExplanation(nullptr);
 }
 
@@ -688,7 +867,13 @@ void App::handleSpeak() {
 
 void App::speakCaptured(const capture::Capture& cap) {
     if (rejectIfTooLong(cap)) return;
-    const std::optional<Language> language = lang::Detect(cap.text);
+    std::optional<Language> language = lang::Detect(cap.text);
+    // 单个单词检测不出语言时会落到系统默认音色（中文系统是中文音色）：按单词规则选
+    if (readtext::IsSingleWord(cap.text)) {
+        const bool inDictionary = phonetics::Lookup(util::Trim(cap.text)).has_value();
+        language = speech::SingleWordLanguage(util::Trim(cap.text), inDictionary, std::nullopt,
+                                              Settings::shared().foreignLanguage);
+    }
     std::wstring error;
     if (!speech::Service::shared().speak(cap.text, language, speech::Source::Shortcut, &error)) {
         applog::Warn("speech", "speak failed: %s", clip(error).c_str());
@@ -708,8 +893,16 @@ void App::speakPopupTranslation(bool toggle) {
     if (!popup.isVisible()) return;
     std::wstring error;
     popup.setNotice({});
-    if (!sp.speak(popup.translation(), popup.target(), speech::Source::Popup, &error))
-        popup.setNotice(error);
+    bool ok;
+    if (currentSingleWord_) {
+        // 单词：只读原词，方便跟读
+        const Language language = speech::SingleWordLanguage(util::Trim(currentText_), !currentPhonetic_.empty(),
+                                                             currentSource_, Settings::shared().foreignLanguage);
+        ok = sp.speak(util::Trim(currentText_), language, speech::Source::Popup, &error);
+    } else {
+        ok = sp.speak(popup.translation(), popup.target(), speech::Source::Popup, &error);
+    }
+    if (!ok) popup.setNotice(error);
 }
 
 void App::showErrorPopup(const std::wstring& original, Language target, RECT anchor, const std::wstring& error) {
@@ -798,10 +991,12 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_APP_TRAY: {
+        // NOTIFYICON_VERSION_4：左键单击 / 键盘选中 → 设置；右键（含 Shift+F10 / 菜单键）→ 菜单。
+        // 右键还会先发 WM_RBUTTONUP，只认 WM_CONTEXTMENU，免得菜单弹两次
         UINT event = LOWORD(lp);
-        if (event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == WM_LBUTTONUP)
+        if (event == WM_CONTEXTMENU)
             tray_.showMenu(hwnd_);
-        else if (event == WM_LBUTTONDBLCLK)
+        else if (event == NIN_SELECT || event == NIN_KEYSELECT)
             openSettings();
         return 0;
     }
@@ -813,6 +1008,11 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         delete delta;
         return 0;
     }
+
+    case WM_APP_TR_STATUS:
+        if ((uint64_t)wp == currentReq_ && PopupWindow::shared().isVisible())
+            PopupWindow::shared().setSearching((translator::StreamStatus)lp == translator::StreamStatus::Searching);
+        return 0;
 
     case WM_APP_TR_DONE: {
         auto* done = (DoneMsg*)lp;
@@ -883,6 +1083,18 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         else
             showErrorPopup(r->original, r->target, r->anchor, r->error);
         delete r;
+        return 0;
+    }
+
+    case WM_APP_HANDOFF_CONDENSED: {
+        std::unique_ptr<CondenseMsg> condensed((CondenseMsg*)lp);
+        onHandoffCondensed((uint64_t)wp, *condensed);
+        return 0;
+    }
+
+    case WM_APP_HANDOFF_DONE: {
+        std::unique_ptr<handofflaunch::Result> result((handofflaunch::Result*)lp);
+        if (PopupWindow::shared().isVisible()) PopupWindow::shared().setNotice(result->message);
         return 0;
     }
 

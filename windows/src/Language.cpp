@@ -205,6 +205,7 @@ const char* StyleCode(RewriteStyle s) {
     case RewriteStyle::Formal: return "formal";
     case RewriteStyle::Casual: return "casual";
     case RewriteStyle::Polished: return "polished";
+    case RewriteStyle::Readable: return "readable";
     }
     return "faithful";
 }
@@ -214,6 +215,7 @@ std::optional<RewriteStyle> StyleFromCode(const std::string& s) {
     if (s == "formal") return RewriteStyle::Formal;
     if (s == "casual") return RewriteStyle::Casual;
     if (s == "polished") return RewriteStyle::Polished;
+    if (s == "readable") return RewriteStyle::Readable;
     return std::nullopt;
 }
 
@@ -223,6 +225,7 @@ const wchar_t* StyleDisplayName(RewriteStyle s) {
     case RewriteStyle::Formal: return i18n::Text(L"Formal", L"正式");
     case RewriteStyle::Casual: return i18n::Text(L"Casual / spoken", L"轻松 / 口语");
     case RewriteStyle::Polished: return i18n::Text(L"Polished", L"润色");
+    case RewriteStyle::Readable: return i18n::Text(L"Readable (natural, paragraphed)", L"易读（地道、分段）");
     }
     return i18n::Text(L"Faithful", L"忠实");
 }
@@ -233,6 +236,11 @@ const char* StyleInstruction(RewriteStyle s) {
     case RewriteStyle::Formal: return "Use a professional, formal tone.";
     case RewriteStyle::Casual: return "Use a natural, casual, conversational tone.";
     case RewriteStyle::Polished: return "Improve clarity and flow so it reads polished and native, while keeping the original meaning.";
+    case RewriteStyle::Readable:
+        return "Write it the way a native speaker of the target language would: natural, idiomatic wording "
+               "rather than the source word order. Split long sentences into shorter ones and separate "
+               "paragraphs by topic with a blank line. On the first occurrence of a technical term, keep the "
+               "original term in parentheses after its translation.";
     }
     return "";
 }

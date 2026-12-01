@@ -13,6 +13,7 @@ struct BehaviorSettingsView: View {
     @AppStorage(AppSettings.Keys.selectionTrigger) private var selectionRaw = SelectionTrigger.none.rawValue
     @AppStorage(AppSettings.Keys.rewritePreview) private var rewritePreview = false
     @AppStorage(AppSettings.Keys.rewriteStyle) private var rewriteStyleRaw = RewriteStyle.faithful.rawValue
+    @AppStorage(AppSettings.Keys.readStyle) private var readStyleRaw = RewriteStyle.readable.rawValue
     @AppStorage(AppSettings.Keys.speechRate) private var speechRate = 1.0
     @AppStorage(AppSettings.Keys.autoSpeakTranslation) private var autoSpeak = false
     @AppStorage(AppSettings.Keys.popupDismiss) private var popupDismissRaw = PopupDismiss.clickOutside.rawValue
@@ -35,6 +36,13 @@ struct BehaviorSettingsView: View {
                 }
                 SettingsNote(text: L10n.text("“Show floating icon” pops a small button next to your selection; “Auto-translate” shows the translation immediately. The shortcut always works regardless.", "“显示悬浮图标”会在选区旁显示小按钮；“自动翻译”会立即显示译文。快捷键始终可用。"))
 
+                Picker(L10n.text("Read style", "阅读翻译风格"), selection: $readStyleRaw) {
+                    ForEach(RewriteStyle.readChoices) { s in
+                        Text(s.displayName).tag(s.rawValue)
+                    }
+                }
+                SettingsNote(text: L10n.text("Readable asks for natural wording and splits long paragraphs; single words also show their pronunciation.", "“易读”会要求地道表达并对长段落分段；单个单词还会显示音标。"))
+
             } header: {
                 SettingsSectionHeader(symbol: "text.viewfinder", color: .blue,
                                       title: L10n.text("Selection translation", "划词翻译"), subtitle: L10n.text("Choose what happens after selecting text", "选择选中文字后的操作"))
@@ -49,7 +57,7 @@ struct BehaviorSettingsView: View {
                              : L10n.text("Rewrite replaces the text in place immediately (undo with ⌘Z).", "改写会立即替换原文，可按 ⌘Z 撤销。"))
 
                 Picker(L10n.text("Style", "风格"), selection: $rewriteStyleRaw) {
-                    ForEach(RewriteStyle.allCases) { s in
+                    ForEach(RewriteStyle.rewriteChoices) { s in
                         Text(s.displayName).tag(s.rawValue)
                     }
                 }

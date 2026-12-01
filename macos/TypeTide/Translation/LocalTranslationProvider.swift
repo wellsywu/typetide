@@ -28,7 +28,8 @@ enum LocalTranslationPrompt {
         guard request.task == .translate else {
             throw TranslationError.notConfigured(ModelProfileResolver.builtInCannotExplain)
         }
-        guard request.style == .faithful else {
+        // 易读只是给大模型的措辞提示；内置模板固定，按忠实翻译处理（分段兜底在客户端做）
+        guard request.style == .faithful || request.style == .readable else {
             throw TranslationError.notConfigured(L10n.backgroundText("The built-in model supports Faithful translation. Choose Faithful in Behavior settings, or use Ollama/API for other writing styles.", "内置模型支持忠实翻译。请在行为设置中选择忠实风格，或使用 Ollama/API 进行其他风格的改写。"))
         }
         guard let source = request.source ?? Language.detect(in: request.text) else {

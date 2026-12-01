@@ -31,6 +31,7 @@ struct Request {
     std::wstring text;
     std::wstring voiceId;  // 空 = 引擎默认音色
     double rate = 1.0;     // 0.5–2.0 倍速
+    int leadingSilenceMs = 0;  // 正文前先播的静音，让蓝牙耳机等输出设备先唤醒
 };
 
 enum class EventType { Started, WordBoundary, Finished, Failed };
@@ -55,6 +56,8 @@ public:
 };
 
 std::unique_ptr<Provider> MakeSapiProvider(HWND notifyWindow, UINT notifyMessage);
+/// 枚举系统（SAPI Desktop + OneCore）音色。不依赖 Provider 状态，可在工作线程调用（调用方负责 CoInitializeEx）
+std::vector<Voice> EnumerateSystemVoices();
 
 /// 谁发起的朗读：弹窗按钮需要据此切换 Listen / Stop
 enum class Source { Popup, Shortcut, Preview };
@@ -75,6 +78,10 @@ public:
     std::vector<Voice> voices(Language language);
     /// 重新枚举系统音色（用户可能刚在系统设置里装了新语音）
     void refreshVoices();
+    /// 已有音色缓存（没有时 voices() 会在当前线程同步枚举）
+    bool hasVoices() const { return voices_.has_value(); }
+    /// 用工作线程枚举好的结果替换缓存（主线程调用）
+    void setVoices(std::vector<Voice> voices) { voices_ = std::move(voices); }
 
     /// 处理 Provider 的通知消息
     void handleNotify();
@@ -113,8 +120,16 @@ int SapiRate(double multiplier);
 std::wstring PrepareText(const std::wstring& text);
 /// 设置页试听用的示例句
 const wchar_t* SampleText(Language l);
+/// 朗读前静音的 SAPI XML（固定格式，只含数字；<= 0 返回空，超过上限截断）
+std::wstring SilenceMarkup(int milliseconds);
+/// 单个单词朗读用的语言：离线英语词典命中 → 英语；否则检测 → 请求来源语言 → 外语设置
+Language SingleWordLanguage(const std::wstring& word, bool inEnglishDictionary,
+                            std::optional<Language> source, Language foreign);
 
 constexpr double kRates[] = {0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0};
 constexpr size_t kMaxCharacters = 5000;
+constexpr int kDefaultLeadingSilenceMs = 400;  // 实测蓝牙耳机 300ms 足够，留余量
+constexpr int kMaxLeadingSilenceMs = 2000;
+constexpr int kLeadingSilenceChoices[] = {0, 200, 400, 600, 800, 1000};
 
 } // namespace speech

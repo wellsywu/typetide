@@ -30,7 +30,8 @@ Result request(const std::wstring& url,
                const std::string& body,
                const std::wstring& extraHeaders,
                const std::function<void(const char*, size_t)>* onChunk,
-               const std::atomic<bool>* cancel) {
+               const std::atomic<bool>* cancel,
+               int timeoutMs = 0) {
     Result r;
 
     URL_COMPONENTS uc{};
@@ -49,7 +50,8 @@ Result request(const std::wstring& url,
     if (!session) { r.error = lastError("WinHttpOpen"); return r; }
 
     // 连接失败应尽快可恢复；单次 90 秒无响应后让 UI 提供 Retry。
-    WinHttpSetTimeouts(session.h, 10000, 10000, 30000, 90000);
+    if (timeoutMs > 0) WinHttpSetTimeouts(session.h, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
+    else WinHttpSetTimeouts(session.h, 10000, 10000, 30000, 90000);
 
     Handle conn(WinHttpConnect(session.h, host, uc.nPort, 0));
     if (!conn) { r.error = lastError("WinHttpConnect"); return r; }
@@ -118,6 +120,11 @@ Result PostStream(const std::wstring& url, const std::string& body,
                   const std::function<void(const char*, size_t)>& onChunk,
                   const std::atomic<bool>& cancel) {
     return request(url, L"POST", body, extraHeaders, &onChunk, &cancel);
+}
+
+Result Post(const std::wstring& url, const std::string& body, const std::wstring& extraHeaders,
+            int timeoutMs, const std::atomic<bool>& cancel) {
+    return request(url, L"POST", body, extraHeaders, nullptr, &cancel, timeoutMs);
 }
 
 Result Get(const std::wstring& url, const std::wstring& extraHeaders) {

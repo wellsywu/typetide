@@ -10,9 +10,13 @@
 		5A86A34F2E9415F300CA8E22 /* Ollama in Frameworks */ = {isa = PBXBuildFile; productRef = 5A86A34E2E9415F300CA8E22 /* Ollama */; };
 		8B0000010000000000000001 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 8B0000020000000000000001 /* MLXLLM */; };
 		8B0000010000000000000002 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 8B0000020000000000000002 /* MLXLMCommon */; };
+		8C0000010000000000000002 /* en-us-ipa.tsv in Resources */ = {isa = PBXBuildFile; fileRef = 8C0000010000000000000001 /* en-us-ipa.tsv */; };
+		8C0000010000000000000004 /* CMUDICT-LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 8C0000010000000000000003 /* CMUDICT-LICENSE */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		8C0000010000000000000001 /* en-us-ipa.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; name = "en-us-ipa.tsv"; path = "../data/phonetics/en-us-ipa.tsv"; sourceTree = SOURCE_ROOT; };
+		8C0000010000000000000003 /* CMUDICT-LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "CMUDICT-LICENSE"; path = "../data/phonetics/CMUDICT-LICENSE"; sourceTree = SOURCE_ROOT; };
 		5ACBDEF62E8A12F400DD7984 /* TypeTide.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TypeTide.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A0000010000000000000001 /* TypeTideTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TypeTideTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A0000010000000000000002 /* TypeTideE2ETests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TypeTideE2ETests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -68,6 +72,8 @@
 				5ACBDEF82E8A12F400DD7984 /* TypeTide */,
 				7A0000010000000000000005 /* TypeTideTests */,
 				7A0000010000000000000006 /* TypeTideE2ETests */,
+				8C0000010000000000000001 /* en-us-ipa.tsv */,
+				8C0000010000000000000003 /* CMUDICT-LICENSE */,
 				5ACBDEF72E8A12F400DD7984 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -185,6 +191,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8C0000010000000000000002 /* en-us-ipa.tsv in Resources */,
+				8C0000010000000000000004 /* CMUDICT-LICENSE in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

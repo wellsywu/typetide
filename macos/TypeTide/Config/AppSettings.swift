@@ -112,14 +112,20 @@ enum RewriteStyle: String, CaseIterable, Identifiable {
     case formal    // 正式
     case casual    // 口语
     case polished  // 润色
+    case readable  // 易读：仅用于阅读翻译（地道、拆长句、分段）；内置模型按忠实处理
 
     var id: String { rawValue }
+    /// 阅读翻译可选的风格（易读在首位）
+    static let readChoices: [RewriteStyle] = [.readable, .faithful, .formal, .casual, .polished]
+    /// 改写（原地替换）可选的风格：不提供易读——分段会改变原文结构
+    static let rewriteChoices: [RewriteStyle] = [.faithful, .formal, .casual, .polished]
     var displayName: String {
         switch self {
         case .faithful: return L10n.text("Faithful (plain translation)", "忠实（直接翻译）")
         case .formal: return L10n.text("Formal", "正式")
         case .casual: return L10n.text("Casual / spoken", "轻松 / 口语")
         case .polished: return L10n.text("Polished", "润色")
+        case .readable: return L10n.text("Readable (natural, paragraphed)", "易读（地道、分段）")
         }
     }
     /// 注入到 prompt 的风格指令；faithful 返回 nil
@@ -129,6 +135,11 @@ enum RewriteStyle: String, CaseIterable, Identifiable {
         case .formal: return "Use a professional, formal tone."
         case .casual: return "Use a natural, casual, conversational tone."
         case .polished: return "Improve clarity and flow so it reads polished and native, while keeping the original meaning."
+        case .readable:
+            return "Write it the way a native speaker of the target language would: natural, idiomatic wording "
+                + "rather than the source word order. Split long sentences into shorter ones and separate "
+                + "paragraphs by topic with a blank line. On the first occurrence of a technical term, keep the "
+                + "original term in parentheses after its translation."
         }
     }
 }
@@ -230,6 +241,7 @@ enum AppSettings {
         static let selectionTrigger = "selectionTrigger"
         static let rewritePreview = "rewritePreview"
         static let rewriteStyle = "rewriteStyle"
+        static let readStyle = "readStyle"
         static let skipApps = "appSkipList"
 
         // 朗读
@@ -246,6 +258,7 @@ enum AppSettings {
         static let explainOpenAIModel = "explainOpenAIModel"
         static let explainDetail = "explainDetail"
         static let explainShortcut = "explainShortcut"
+        static let explainWebSearch = "explainWebSearch"
         // 弹窗
         static let popupDismiss = "popupDismiss"
         static let popupMaxWidth = "popupMaxWidth"
@@ -349,8 +362,16 @@ enum AppSettings {
         set { d.set(newValue, forKey: Keys.rewritePreview) }
     }
     static var rewriteStyle: RewriteStyle {
-        get { RewriteStyle(rawValue: d.string(forKey: Keys.rewriteStyle) ?? "") ?? .faithful }
+        get {
+            let style = RewriteStyle(rawValue: d.string(forKey: Keys.rewriteStyle) ?? "") ?? .faithful
+            return style == .readable ? .faithful : style  // 易读仅用于阅读
+        }
         set { d.set(newValue.rawValue, forKey: Keys.rewriteStyle) }
+    }
+    /// 阅读（划词翻译）风格，默认易读（与 Windows readStyle 一致）
+    static var readStyle: RewriteStyle {
+        get { RewriteStyle(rawValue: d.string(forKey: Keys.readStyle) ?? "") ?? .readable }
+        set { d.set(newValue.rawValue, forKey: Keys.readStyle) }
     }
     // MARK: 朗读
     static var speechEngine: SpeechEngine {
@@ -400,6 +421,19 @@ enum AppSettings {
     static var explainDetail: ExplainDetail {
         get { ExplainDetail(rawValue: d.string(forKey: Keys.explainDetail) ?? "") ?? .concise }
         set { d.set(newValue.rawValue, forKey: Keys.explainDetail) }
+    }
+    /// 解释前联网搜索（默认关闭）；Key 存钥匙串
+    static var explainWebSearch: WebSearchProvider {
+        get { WebSearchProvider(rawValue: d.string(forKey: Keys.explainWebSearch) ?? "") ?? .off }
+        set { d.set(newValue.rawValue, forKey: Keys.explainWebSearch) }
+    }
+    static var tavilyAPIKey: String {
+        get { Credentials.tavilyAPIKey() }
+        set { Credentials.saveTavilyAPIKey(newValue) }
+    }
+    static var bochaAPIKey: String {
+        get { Credentials.bochaAPIKey() }
+        set { Credentials.saveBochaAPIKey(newValue) }
     }
     static var explainShortcut: KeyboardShortcutPreference? {
         get { shortcut(forKey: Keys.explainShortcut, defaultValue: defaultExplainShortcut) }  // ⌥E

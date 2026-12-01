@@ -5,7 +5,9 @@
 #pragma once
 #include <windows.h>
 #include "Elevation.h"
+#include "HandoffLaunch.h"
 #include "Language.h"
+#include "PopupWindow.h"
 #include "SelectionCapture.h"
 #include "Translator.h"
 #include "TrayIcon.h"
@@ -28,7 +30,10 @@ constexpr UINT WM_APP_REWRITE_CAPTURED = WM_APP + 9;// 同上
 constexpr UINT WM_APP_TTS_EVENT = WM_APP + 10;      // SAPI 朗读事件通知
 constexpr UINT WM_APP_SPEAK_CAPTURED = WM_APP + 11; // wParam=1 前台是终端；lParam=capture::Capture*（可空；接收方释放）
 constexpr UINT WM_APP_EXPLAIN_CAPTURED = WM_APP + 12;// lParam=capture::Capture*（可空；接收方释放）
+constexpr UINT WM_APP_TR_STATUS = WM_APP + 14;      // wParam=reqId, lParam=translator::StreamStatus
 constexpr UINT WM_APP_ELEVATE_RESULT = WM_APP + 13; // wParam=LaunchSelfElevated 的错误码（0 = 新实例已启动）
+constexpr UINT WM_APP_HANDOFF_CONDENSED = WM_APP + 15; // wParam=转交序号，lParam=CondenseMsg*（接收方释放）
+constexpr UINT WM_APP_HANDOFF_DONE = WM_APP + 16;      // lParam=handofflaunch::Result*（接收方释放）
 
 constexpr wchar_t kAppWindowClass[] = L"TypeTideApp";
 
@@ -52,6 +57,10 @@ private:
     struct DoneMsg {
         bool ok;
         std::wstring error;
+    };
+    struct CondenseMsg {
+        bool ok;
+        std::wstring text;  // ok：简报；否则错误
     };
     struct RewriteResult {
         bool ok;
@@ -103,6 +112,25 @@ private:
     void restartElevated();
     void quit();
 
+    // 解释转交（弹窗「转交 ▾」）
+    std::vector<PopupMenuItem> handoffMenu();
+    void startHandoff(int index);
+    void onHandoffCondensed(uint64_t id, const CondenseMsg& msg);
+    void launchHandoff(handofflaunch::Job job);
+    void cancelHandoff();
+    struct PendingHandoff {
+        uint64_t id = 0;
+        handofflaunch::Target target;
+        std::wstring fullText;
+        Language language = Language::English;
+        std::wstring workDir;
+        handoff::LinkValues linkValues;  // 链接目标：转交内容以外的变量
+    };
+    std::vector<handofflaunch::Target> handoffTargets_;  // 最近一次菜单对应的目标
+    std::optional<PendingHandoff> pendingHandoff_;       // 等待模型精简
+    uint64_t handoffSeq_ = 0;
+    uint64_t condenseReq_ = 0;
+
     HWND hwnd_ = nullptr;
     TrayIcon tray_;
     uint64_t currentReq_ = 0;
@@ -110,6 +138,12 @@ private:
     std::wstring currentText_;
     RewriteStyle currentStyle_ = RewriteStyle::Faithful;
     bool currentReplaceSelectAll_ = false;    // 弹窗 Replace 时是否先全选
+    bool currentSingleWord_ = false;          // 单个单词：显示音标、朗读只读原词
+    std::wstring currentPhonetic_;            // 离线词典音标（空 = 词典没有）
+    /// 设置当前文本并判定单词/查音标（阅读、解释入口调用）
+    void prepareReadText(const std::wstring& text);
+    /// 单词且词典没有：让模型首行输出音标（内置翻译模型不支持）
+    bool wantsModelPhonetic(TranslationTask task) const;
     bool hotkeyWarningShown_ = false;
     bool readShortcutRegistered_ = false;
     bool rewriteShortcutRegistered_ = false;

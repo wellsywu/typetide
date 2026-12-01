@@ -68,6 +68,20 @@ int SapiRate(double multiplier) {
     return std::clamp((int)std::lround(10.0 * std::log(multiplier) / std::log(3.0)), -10, 10);
 }
 
+std::wstring SilenceMarkup(int milliseconds) {
+    if (milliseconds <= 0) return {};
+    wchar_t buf[48];
+    swprintf_s(buf, L"<silence msec=\"%d\"/>", std::min(milliseconds, kMaxLeadingSilenceMs));
+    return buf;
+}
+
+Language SingleWordLanguage(const std::wstring& word, bool inEnglishDictionary,
+                            std::optional<Language> source, Language foreign) {
+    if (inEnglishDictionary) return Language::English;
+    if (auto detected = lang::Detect(word)) return *detected;
+    return source.value_or(foreign);
+}
+
 std::wstring PrepareText(const std::wstring& text) {
     std::wstring trimmed = util::Trim(text);
     if (trimmed.size() > kMaxCharacters) trimmed.resize(kMaxCharacters);
@@ -136,7 +150,7 @@ bool Service::speak(const std::wstring& text, std::optional<Language> language, 
     if (!p) return fail(i18n::Text(L"Speech is not available.", L"朗读功能不可用。"), "engine");
 
     const Settings& s = Settings::shared();
-    Request request{++nextId_, prepared, L"", s.speechRate};
+    Request request{++nextId_, prepared, L"", s.speechRate, s.speechLeadingSilenceMs};
     if (language) {
         if (!voices_) voices_ = p->voices();
         auto it = s.speechVoices.find(lang::Code(*language));

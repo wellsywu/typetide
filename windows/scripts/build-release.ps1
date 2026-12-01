@@ -54,7 +54,9 @@ $setup = Join-Path $win "build\TypeTide-Setup-$version.exe"
 # --- 便携 zip ---
 $zip = Join-Path $win "build\TypeTide-Windows-$version.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path $exe, (Join-Path $win "build\llama") -DestinationPath $zip
+# CMUdict（离线音标）BSD 许可声明随包附带
+$cmudictLicense = Join-Path $win "..\data\phonetics\CMUDICT-LICENSE"
+Compress-Archive -Path $exe, (Join-Path $win "build\llama"), $cmudictLicense -DestinationPath $zip
 
 Write-Output ""
 Write-Output "artifacts:"

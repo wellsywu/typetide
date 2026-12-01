@@ -9,6 +9,7 @@ final class SharedContractTests: XCTestCase {
             let source: String
             let target: String
             let style: String
+            let phonetic: Bool?
             let required: [String]
             let forbidden: [String]
         }
@@ -65,7 +66,8 @@ final class SharedContractTests: XCTestCase {
             let source = try XCTUnwrap(Language(rawValue: item.source))
             let target = try XCTUnwrap(Language(rawValue: item.target))
             let style = try XCTUnwrap(RewriteStyle(rawValue: item.style))
-            let prompt = TranslationPrompt.system(target: target, source: source, style: style)
+            let prompt = TranslationPrompt.system(target: target, source: source, style: style,
+                                                  phonetic: item.phonetic ?? false)
             for marker in item.required { XCTAssertTrue(prompt.contains(marker), marker) }
             for marker in item.forbidden { XCTAssertFalse(prompt.contains(marker), marker) }
         }
@@ -108,8 +110,12 @@ final class SharedContractTests: XCTestCase {
             let language: String
             let detail: String
             let text: String
+            let phonetic: Bool?
             let required: [String]
             let forbidden: [String]
+            let exact: String?
+            let webSearch: Bool?
+            let suggestWebSearch: Bool?
         }
         struct Settings: Decodable {
             let backend: String
@@ -158,9 +164,12 @@ final class SharedContractTests: XCTestCase {
         for item in contracts.explainPromptCases {
             let language = try XCTUnwrap(Language(rawValue: item.language))
             let detail = try XCTUnwrap(ExplainDetail(rawValue: item.detail))
-            let prompt = ExplainPrompt.system(language: language, detail: detail, text: item.text)
+            let prompt = ExplainPrompt.system(language: language, detail: detail, text: item.text,
+                                              phonetic: item.phonetic ?? false, webSearch: item.webSearch ?? false,
+                                              suggestWebSearch: item.suggestWebSearch ?? false)
             for marker in item.required { XCTAssertTrue(prompt.contains(marker), "\(marker) ∉ \(prompt)") }
             for marker in item.forbidden { XCTAssertFalse(prompt.contains(marker), "\(marker) ∈ \(prompt)") }
+            if let exact = item.exact { XCTAssertEqual(prompt, exact) }
         }
         for item in contracts.explainProfileCases {
             let t = item.translation, e = item.explain

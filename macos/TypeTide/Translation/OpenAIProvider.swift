@@ -57,7 +57,7 @@ struct OpenAIProvider: TranslationProvider {
                     "temperature": 0.3,
                     "messages": [
                         ["role": "system", "content": TranslationPrompt.system(for: request)],
-                        ["role": "user", "content": request.text]
+                        ["role": "user", "content": TranslationPrompt.user(for: request)]
                     ]
                 ]
                 req.httpBody = try? JSONSerialization.data(withJSONObject: body)

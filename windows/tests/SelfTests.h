@@ -5,8 +5,11 @@
 
 void RunPopupPlacementSelfTests();
 void RunExplainSelfTests();
+void RunWebSearchSelfTests();  // 由 RunExplainSelfTests 调用
+void RunHandoffSelfTests();    // 由 RunExplainSelfTests 调用
 void RunLocalizationSelfTests();
 void RunSettingsLocalizationSelfTests();
 void RunThemedButtonSelfTests();
 void RunLoggerSelfTests();
 void RunElevationSelfTests();
+void RunReadTextSelfTests();

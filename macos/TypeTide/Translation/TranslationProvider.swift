@@ -55,6 +55,12 @@ struct TranslationRequest {
     var style: RewriteStyle = .faithful
     /// 任务类型（默认翻译）
     var task: TranslationTask = .translate
+    /// 单词且离线词典查不到：要求模型首行输出 /IPA/
+    var phonetic = false
+    /// 解释：联网搜索结果（WebSearch.formatResults），空 = 未联网
+    var webContext = ""
+    /// 解释且未联网（关闭或缺 Key）：模型不了解时建议开启联网搜索
+    var suggestWebSearch = false
 }
 
 protocol TranslationProvider {
@@ -69,9 +75,20 @@ enum TranslationPrompt {
     static func system(for request: TranslationRequest) -> String {
         switch request.task {
         case .translate:
-            return system(target: request.target, source: request.source, style: request.style)
+            return system(target: request.target, source: request.source, style: request.style,
+                          phonetic: request.phonetic)
         case .explain(let detail):
-            return ExplainPrompt.system(language: request.target, detail: detail, text: request.text)
+            return ExplainPrompt.system(language: request.target, detail: detail, text: request.text,
+                                        phonetic: request.phonetic, webSearch: !request.webContext.isEmpty,
+                                        suggestWebSearch: request.suggestWebSearch)
+        }
+    }
+
+    /// OpenAI 兼容的 user 消息：翻译为原文；解释可能附带联网搜索结果
+    static func user(for request: TranslationRequest) -> String {
+        switch request.task {
+        case .translate: return request.text
+        case .explain: return ExplainPrompt.userContent(request.text, webContext: request.webContext)
         }
     }
 
@@ -79,29 +96,38 @@ enum TranslationPrompt {
     static func plain(for request: TranslationRequest) -> String {
         switch request.task {
         case .translate:
-            return plain(request.text, target: request.target, source: request.source, style: request.style)
+            return plain(request.text, target: request.target, source: request.source, style: request.style,
+                         phonetic: request.phonetic)
         case .explain(let detail):
-            return ExplainPrompt.plain(request.text, language: request.target, detail: detail)
+            return ExplainPrompt.plain(request.text, language: request.target, detail: detail,
+                                       phonetic: request.phonetic, webContext: request.webContext,
+                                       suggestWebSearch: request.suggestWebSearch)
         }
     }
 
-    static func system(target: Language, source: Language?, style: RewriteStyle = .faithful) -> String {
+    /// 与 Windows kPhoneticTranslateLine 逐字一致（contracts 守护）
+    static let phoneticTranslateLine = " The text is a single word: on the first line output only its pronunciation in IPA between "
+        + "slashes (for example /ˈæpəl/), then put the translation on the next line."
+
+    static func system(target: Language, source: Language?, style: RewriteStyle = .faithful,
+                       phonetic: Bool = false) -> String {
         let from = source?.promptName ?? "the detected language"
         let styleLine = style.instruction.map { " " + $0 } ?? ""
-        return """
-        You are a professional translation engine. Translate the user's text from \(from) into \(target.promptName).\(styleLine) \
-        Output ONLY the translation, with no quotes, no explanations, no extra notes. Preserve the original meaning and formatting.
-        """
+        let fidelity = style == .readable
+            ? "Preserve the original meaning; do not add or omit information."
+            : "Preserve the original meaning and formatting."
+        return "You are a professional translation engine. Translate the user's text from \(from) into "
+            + "\(target.promptName).\(styleLine) Output ONLY the translation, with no quotes, no explanations, "
+            + "no extra notes. \(fidelity)" + (phonetic ? phoneticTranslateLine : "")
     }
 
     /// 用于不支持 system role 的纯 generate 接口
-    static func plain(_ text: String, target: Language, source: Language?, style: RewriteStyle = .faithful) -> String {
+    static func plain(_ text: String, target: Language, source: Language?, style: RewriteStyle = .faithful,
+                      phonetic: Bool = false) -> String {
         let from = source?.promptName ?? "the source language"
         let styleLine = style.instruction.map { " " + $0 } ?? ""
-        return """
-        Translate the following text from \(from) to \(target.promptName).\(styleLine) Only output the translation, no explanation.
-
-        \(text)
-        """
+        return "Translate the following text from \(from) to \(target.promptName).\(styleLine) "
+            + "Only output the translation, no explanation." + (phonetic ? phoneticTranslateLine : "")
+            + "\n\n" + text
     }
 }

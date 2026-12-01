@@ -39,14 +39,23 @@ final class TranslationService {
     }
 
     /// 流式翻译。命中缓存时一次性 yield 全文；否则边流边累积，结束后写缓存。
-    func stream(text: String, from: Language?, to: Language, style: RewriteStyle = .faithful) -> AsyncThrowingStream<String, Error> {
-        let request = TranslationRequest(text: text, source: from, target: to, style: style)
+    func stream(text: String, from: Language?, to: Language, style: RewriteStyle = .faithful,
+                phonetic: Bool = false) -> AsyncThrowingStream<String, Error> {
+        var request = TranslationRequest(text: text, source: from, target: to, style: style)
+        request.phonetic = phonetic
         return run(request, provider: provider(for: ModelProfileResolver.translation(.current)), event: .translation)
     }
 
+    /// 解释流的阶段（联网搜索时先 searching，再 generating）
+    enum ExplainStatus { case searching, generating }
+
     /// 流式名词解释：用解释配置档（可与翻译后端不同），解释语言 = language。
-    func explain(text: String, in language: Language, detail: ExplainDetail) -> AsyncThrowingStream<String, Error> {
-        let request = TranslationRequest(text: text, source: nil, target: language, task: .explain(detail))
+    /// 开启联网搜索时先搜索再解释，末尾追加来源或"未能联网"提示；联网解释不走缓存。
+    func explain(text: String, in language: Language, detail: ExplainDetail,
+                 phonetic: Bool = false,
+                 onStatus: (@MainActor (ExplainStatus) -> Void)? = nil) -> AsyncThrowingStream<String, Error> {
+        var request = TranslationRequest(text: text, source: nil, target: language, task: .explain(detail))
+        request.phonetic = phonetic
         let provider: TranslationProvider
         do {
             provider = try explainProvider()
@@ -54,25 +63,72 @@ final class TranslationService {
             Self.recordConfigurationFailure(name: .explanation, characterCount: text.count)
             return AsyncThrowingStream { $0.finish(throwing: error) }
         }
-        return run(request, provider: provider, event: .explanation)
+        let search = AppSettings.explainWebSearch
+        let apiKey = search.apiKey  // .off 时不读钥匙串
+        // 关闭或选了服务没填 Key：按未联网处理，提示词里让模型在不了解时建议开启并配置
+        guard search != .off, !apiKey.isEmpty else {
+            request.suggestWebSearch = true
+            return run(request, provider: provider, event: .explanation)
+        }
+        let baseRequest = request
+
+        return AsyncThrowingStream { continuation in
+            let task = Task { @MainActor in
+                var request = baseRequest
+                onStatus?(.searching)
+                var footer: String
+                do {
+                    let results = try await WebSearch.search(provider: search, apiKey: apiKey,
+                                                             query: WebSearch.buildQuery(text))
+                    if results.isEmpty {
+                        footer = "\n\n" + L10n.backgroundText(
+                            "(Web search found nothing relevant — this explanation uses the model's own knowledge.)",
+                            "（联网搜索没有找到相关结果，以上解释基于模型自身知识。）")
+                    } else {
+                        request.webContext = WebSearch.formatResults(results)
+                        footer = WebSearch.sourcesFooter(results, label: L10n.backgroundText("Sources:", "来源："))
+                    }
+                } catch {
+                    if Task.isCancelled {
+                        continuation.finish(throwing: CancellationError())
+                        return
+                    }
+                    footer = "\n\n" + L10n.backgroundText(
+                        "(Web search unavailable — this explanation uses the model's own knowledge.)",
+                        "（未能联网搜索，以上解释基于模型自身知识。）")
+                }
+                onStatus?(.generating)
+                do {
+                    for try await delta in self.run(request, provider: provider, event: .explanation, cache: false) {
+                        continuation.yield(delta)
+                    }
+                    continuation.yield(footer)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
-    /// 翻译 / 解释共用：缓存、流式输出、诊断。
+    /// 翻译 / 解释共用：缓存、流式输出、诊断。cache = false 时不读不写缓存（联网解释）。
     private func run(_ request: TranslationRequest, provider: TranslationProvider,
-                     event: DiagnosticEventName) -> AsyncThrowingStream<String, Error> {
+                     event: DiagnosticEventName, cache: Bool = true) -> AsyncThrowingStream<String, Error> {
         // 缓存 key 区分任务：翻译为风格（与旧 key 相同），解释为 explain-详略
-        let tag: String
+        var tag: String
         switch request.task {
         case .translate: tag = request.style.rawValue
         case .explain(let detail): tag = "explain-\(detail.rawValue)"
         }
+        if request.phonetic { tag += "+ipa" }
         let cacheKey = TranslationCache.shared.key(backend: provider.id, from: request.source,
                                                    to: request.target, text: "\(tag)|\(request.text)")
         let characterCount = request.text.count
 
         return AsyncThrowingStream { continuation in
             let start = ContinuousClock.now
-            if let cached = TranslationCache.shared.value(for: cacheKey) {
+            if cache, let cached = TranslationCache.shared.value(for: cacheKey) {
                 continuation.yield(cached)
                 continuation.finish()
                 Self.recordTranslation(name: event, outcome: "cacheHit", provider: provider.id, start: start,
@@ -90,7 +146,7 @@ final class TranslationService {
                     }
                     let cleaned = full.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !cleaned.isEmpty else { throw TranslationError.empty }
-                    TranslationCache.shared.set(cleaned, for: cacheKey)
+                    if cache { TranslationCache.shared.set(cleaned, for: cacheKey) }
                     continuation.finish()
                     Self.recordTranslation(name: event, outcome: "success", provider: provider.id, start: start,
                                            firstToken: firstToken, characterCount: characterCount)

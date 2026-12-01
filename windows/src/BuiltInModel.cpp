@@ -173,7 +173,8 @@ bool ensureServer(const std::atomic<bool>& cancel, std::wstring* error) {
 }
 
 std::string promptFor(const TranslationRequest& request, std::wstring* error) {
-    if (request.style != RewriteStyle::Faithful) {
+    // Readable 只是给大模型的措辞提示；内置模板固定，按忠实翻译处理（分段兜底在客户端做）
+    if (request.style != RewriteStyle::Faithful && request.style != RewriteStyle::Readable) {
         *error = i18n::Text(L"Built-in translation supports Faithful only. Choose Ollama or API for other styles.", L"内置翻译仅支持忠实风格。使用其他风格请选择 Ollama 或 API。");
         return {};
     }
