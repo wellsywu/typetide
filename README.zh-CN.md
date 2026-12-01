@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://xnu.app/typetide/">🌐 官网</a> ·
+  <a href="https://atomsprout.com/typetide/">🌐 官网</a> ·
   <a href="docs/blog/typetide-project-introduction.zh.md">📝 项目介绍</a> ·
   <a href="README.md">English</a> · <b>简体中文</b>
 </p>
@@ -22,16 +22,11 @@ TypeTide 把翻译变成一个原地完成的系统动作。它常驻菜单栏�
 - **读** — 选中外语文字，按下快捷键，译文就在旁边弹出。
 - **写** — **用母语输入**，按下快捷键，文字原地改写成目标语言，直接可以发送。
 
-不用打开浏览器标签页，也不用在翻译网站之间来回复制粘贴。Apple Silicon Mac 默认使用**内置离线模型**，下载一次即可使用，无需 Ollama 或 API Key。也可以选择 **Ollama** 或自己的 API；Intel Mac 和 Windows 使用后两种方式。
+不用打开浏览器标签页，也不用在翻译网站之间来回复制粘贴。Apple Silicon Mac 默认使用**内置离线模型**，下载一次即可使用，无需 Ollama 或 API Key。也可以选择 **Ollama** 或自己的 API；Windows 同样内置离线后端，安装包和便携版包含推理运行时；Intel Mac 使用 Ollama 或 API。
 
 <p align="center">
-  <img src="docs/screenshots/rewrite.gif" alt="输入中文，按下改写快捷键，原地改写为英文" width="760" />
-  <br/><sub><i>写 · 用母语输入，在 macOS 按 <kbd>⌥R</kbd>，或在 Windows 按 <kbd>Alt+R</kbd>，原地改写成目标语言。</i></sub>
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/translate.gif" alt="选中文字，译文流式显示在弹窗里" width="760" />
-  <br/><sub><i>读 · 选中文字，译文流式显示在弹窗里——可复制或替换。</i></sub>
+  <img src="docs/screenshots/backend.png" alt="TypeTide backend settings" width="760" />
+  <br/><sub><i>内置模型、Ollama 与 API 可在设置中切换。</i></sub>
 </p>
 
 <p align="center">
@@ -50,7 +45,7 @@ TypeTide 把翻译变成一个原地完成的系统动作。它常驻菜单栏�
 - **朗读** — 弹窗里点 **Listen** 收听译文，也可以设置翻译完成后自动朗读，或按朗读快捷键直接朗读任意选中文字（再按一次停止）。使用系统自带的离线语音（AVSpeechSynthesizer / SAPI），文字不离开本机；设置里可按语言选择音色和语速。
 - **每个应用都能用** — 通过 Accessibility API（macOS）/ UI Automation（Windows）读取选区，对 Electron/网页类应用自动降级为剪贴板复制，文字接口不可用时也能工作。原剪贴板内容总会被还原。
 - **替换不破坏撤销** — 替换通过粘贴完成，保留每个应用原生的撤销栈（Ctrl+Z / ⌘Z 随时可撤销）。
-- **本地或云端** — 可插拔后端：**内置 MLX 模型**（Apple Silicon Mac）、**Ollama**（离线、私密）或任意 **OpenAI 兼容** API（`/chat/completions`，流式）。设置里一键切换。
+- **本地或云端** — 可插拔后端：**内置 TranslateGemma 模型**（Apple Silicon Mac 使用 MLX，Windows 包含 CPU 推理运行时）、**Ollama**（离线、私密）或任意 **OpenAI 兼容** API（`/chat/completions`，流式）。设置里一键切换。
 - **模型选择** — 设置里列出已安装的 Ollama 模型，根据机器内存推荐合适尺寸；配置模型没装时自动换成已安装模型。思考型模型（qwen3 系等）会自动关闭隐藏推理，翻译保持秒回。
 - **风格** — 内置模型支持忠实翻译与原位替换；正式、口语和润色改写需要 Ollama 或 API 后端。
 - **快捷键动作可组合** — 两个全局快捷键都能独立选择智能方向或固定母语/外语目标，并决定弹窗展示或原地替换。
@@ -71,9 +66,9 @@ TypeTide 把翻译变成一个原地完成的系统动作。它常驻菜单栏�
 
 ## 🌍 语言
 
-macOS 和 Windows 使用完全相同的 10 种检测与翻译语言：**English（英语，`en`）、中文（`zh`）、हिन्दी（印地语，`hi`）、Español（西班牙语，`es`）、Français（法语，`fr`）、العربية（阿拉伯语，`ar`）、বাংলা（孟加拉语，`bn`）、Русский（俄语，`ru`）、Português（葡萄牙语，`pt`）、Bahasa Indonesia（印尼语，`id`）**。
+macOS 和 Windows 使用完全相同的 11 种检测与翻译语言：**English（英语，`en`）、中文（`zh`）、हिन्दी（印地语，`hi`）、Español（西班牙语，`es`）、Français（法语，`fr`）、العربية（阿拉伯语，`ar`）、বাংলা（孟加拉语，`bn`）、Русский（俄语，`ru`）、Português（葡萄牙语，`pt`）、Bahasa Indonesia（印尼语，`id`）、Tiếng Việt（越南语，`vi`）**。
 
-在**设置 → Language** 里选好你的母语和外语。读/写快捷键（macOS 为 `⌥D / ⌥R`，Windows 为 `Alt+D / Alt+R`）各有独立方向：**自动**检测选中文字的语言并翻译成另一种，混合语言容易误判时也可以钉死**固定**方向。
+在**设置 → Language** 里选好你的母语和外语。读/写快捷键（macOS 为 `⌥D / ⌥R`，Windows 为 `Alt+D / Ctrl+Shift+R`）各有独立方向：**自动**检测选中文字的语言并翻译成另一种，混合语言容易误判时也可以钉死**固定**方向。
 
 ## 🚀 快速开始
 
@@ -83,15 +78,17 @@ macOS——推荐用 [Homebrew](https://brew.sh)：
 ```bash
 brew install --cask everettjf/tap/typetide
 ```
-……或者从 [官方下载页](https://xnu.app/typetide/#top) 下载最新 `.dmg`，拖进「应用程序」后启动。安装包使用 Developer ID 签名，并通过 Apple 公证。
+……或者从 [官方下载页](https://atomsprout.com/typetide/#top) 下载最新 `.dmg`，拖进「应用程序」后启动。安装包使用 Developer ID 签名，并通过 Apple 公证。
 
-Windows——从 [官方下载页](https://xnu.app/typetide/#top) 下载最新的 `TypeTide-Setup-x.y.z.exe` 安装包运行即可（按用户安装，无需管理员权限；也提供便携版 `TypeTide-Windows-x.y.z.zip`）。如果 SmartScreen 提示无法识别的应用，点**更多信息 → 仍要运行**。
+Windows——从 [官方下载页](https://atomsprout.com/typetide/#top) 下载最新的 `TypeTide-Setup-x.y.z.exe` 安装包运行即可（按用户安装，无需管理员权限；也提供便携版 `TypeTide-Windows-x.y.z.zip`）。如果 SmartScreen 提示无法识别的应用，点**更多信息 → 仍要运行**。
 
 **2. 选一个后端**
 
 **Apple Silicon Mac：**保留默认的 **Built-in (Offline)**，在首次设置或 **Settings → Backend** 中从 Hugging Face 下载模型（约 2.22 GB）。下载使用双连接，显示速度与预计剩余时间；暂停或退出后可续传已保存的 16 MiB 分片。安装期间请预留约 4.5 GB 空间，所有文件校验通过后才会使用。下载后可离线翻译，无需账号、API Key、Ollama 或 Python。支持忠实翻译；超过 2K 输入 token 的长文本需要分段。模型遵循 [Gemma 使用条款](https://ai.google.dev/gemma/terms)。
 
-**Intel Mac、Windows，或希望使用其他本地模型：**先安装 [Ollama](https://ollama.com/download)，然后：
+**Windows：**保留 **Built-in (Offline)**，在 **Settings → Translation** 下载约 2.49 GB 的 TranslateGemma GGUF 模型。安装包和便携版包含 CPU 推理运行时，无需另装 Ollama 或填写 API Key。支持忠实翻译与原位替换，其他风格可切换到 Ollama/API。
+
+**Intel Mac，或任一平台希望使用其他本地模型：**先安装 [Ollama](https://ollama.com/download)，然后：
 ```bash
 # macOS: brew install ollama · Windows: winget install Ollama.Ollama
 ollama pull qwen3.5:4b   # 或任何你喜欢的对话模型
@@ -106,7 +103,7 @@ TypeTide 会在**设置 → Backend** 里列出你已安装的模型；配置的
 macOS：在**系统设置 → 隐私与安全性 → 辅助功能**里允许 TypeTide（读取选区和替换文字需要）。若列表里没有 TypeTide，点击应用中的 **Show Current App**，将显示的当前应用拖入权限列表并开启；若旧副本授权失效，移除旧条目后重新添加。权限状态会自动刷新。Windows 无需任何特殊权限。然后：
 
 - 选中文字 → **⌥D**（macOS）/ **Alt+D**（Windows）→ 看译文。
-- 用母语输入 → **⌥R** / **Alt+R** → 原地改写。
+- 用母语输入 → **⌥R** / **Ctrl+Shift+R** → 原地改写。
 
 快捷键及其动作、触发方式、风格、语言都可以在**设置**里改；Windows 组合键也可以加入 Windows 键。可用**测试连接**和**验证快捷键**在正式使用前确认整条链路。
 
@@ -137,7 +134,7 @@ macOS：在**系统设置 → 隐私与安全性 → 辅助功能**里允许 Typ
 
 TypeTide 能跨应用读取和替换选中文字，因此 macOS 需要辅助功能权限；Windows 通过 UI Automation 工作，无需单独授权。只有在触发快捷键、点击浮动图标或开启划词自动翻译后，应用才会取词。可在**设置 → Excluded apps** 中停用包含敏感信息的应用；如果不希望监听选区，请使用**仅快捷键**模式。
 
-- 使用 Apple Silicon 上的**内置离线模型**时，文字在 Mac 上处理；首次使用需联网下载模型。
+- 在 Apple Silicon Mac 或 Windows 使用**内置离线模型**时，文字在本机处理；首次使用需联网下载模型。
 - 使用 **Ollama** 时，取到的文字只会发往本机 `127.0.0.1` 上的 Ollama 服务；TypeTide 没有中转服务器或遥测服务。
 - 使用 **OpenAI 兼容后端**时，触发翻译后，取到的文字会发往你配置的 base URL，并受该服务商的数据保留与隐私政策约束。密码、密钥和敏感对话不应使用云端后端处理。
 - 某些应用不通过辅助功能接口暴露选区。TypeTide 会临时复制选区，读取后恢复原剪贴板；剪贴板历史或第三方剪贴板管理器仍可能记录这次临时复制。
@@ -184,7 +181,7 @@ Windows：
 windows\scripts\build-dev.ps1   # → windows/build/TypeTide.exe，并跑 --selftest
 ```
 
-要求：Windows 10+、Visual Studio 2022+（MSVC、CMake、Ninja）。脚本会自己定位 Visual Studio，并保证中文版 MSVC 下增量编译正确；重新编译前先退出正在运行的 TypeTide（exe 会被锁住）。打安装包和便携 zip：`windows\scripts\build-release.ps1`。零第三方依赖——纯 Win32 + WinHTTP + UI Automation。编译、打包、朗读用法、架构与测试体系见 [windows/README.md](windows/README.md)。
+要求：Windows 10+、Visual Studio 2022+（MSVC、CMake、Ninja）。脚本会自己定位 Visual Studio，并保证中文版 MSVC 下增量编译正确；重新编译前先退出正在运行的 TypeTide（exe 会被锁住）。打安装包和便携 zip：`windows\scripts\build-release.ps1`。界面使用 Win32 + WinHTTP + UI Automation；发行包包含固定版本的 llama.cpp CPU 运行时，用于离线翻译。编译、打包、朗读用法、架构与测试体系见 [windows/README.md](windows/README.md)。
 
 **发版** —— 双端共享一个版本号（根目录 `VERSION` 文件），可以以任意先后顺序附着到同一个 GitHub release：
 

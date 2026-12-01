@@ -7,6 +7,7 @@
 #include "Language.h"
 #include <functional>
 #include <string>
+#include <optional>
 #include <vector>
 
 /// 弹窗菜单项（「转交 ▾」）
@@ -33,6 +34,9 @@ public:
     void finishTranslation();
     void setError(const std::wstring& error);
     void setTarget(Language target);
+    void setSource(std::optional<Language> source) { source_ = source; }
+    std::optional<Language> source() const { return source_; }
+    void selectSource(Language source);
     /// 重新进入 loading（重定向语言后重新翻译）
     void resetForRetranslate();
     /// 解释前联网搜索中（等待区显示"正在联网搜索"；收到正文或重置后自动不显示）
@@ -65,6 +69,8 @@ public:
     std::function<void()> onReplace;
     /// 弹窗里改选目标语言
     std::function<void(Language)> onRetarget;
+    /// 错误弹窗里改选本次请求的源语言（不写回设置）
+    std::function<void(Language)> onSourceChange;
     /// 错误状态下重试当前请求
     std::function<void()> onRetry;
     /// 点击 Listen / Stop（App 负责朗读或停止）
@@ -84,7 +90,7 @@ private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
-    enum class Region { None, Close, Lang, Listen, Copy, Replace, Retry, Switch, Handoff };
+    enum class Region { None, Close, Lang, Source, Listen, Copy, Replace, Retry, Switch, Handoff };
 
     void layoutAndResize();
     bool showListen() const;
@@ -100,7 +106,7 @@ private:
     void showHandoffMenu();
     void paint(HDC dc);
     Region hitTest(POINT pt) const;
-    void showLangMenu();
+    void showLangMenu(bool source = false);
     void installDismissMonitors();
     void removeDismissMonitors();
     void updateFonts();
@@ -159,6 +165,7 @@ private:
     std::wstring retryLabel_;  // 空 = "重试"
     bool loading_ = true;
     Language target_ = Language::English;
+    std::optional<Language> source_;
     bool copiedFlash_ = false;
     bool finished_ = false;   // 译文已完整（才允许朗读）
     bool speaking_ = false;
@@ -175,6 +182,7 @@ private:
     int scrollY_ = 0;
 
     Region hover_ = Region::None;
+    bool replacePressed_ = false;
     bool trackingMouse_ = false;
     bool menuOpen_ = false;
     // 标题栏拖动：拖过一次后本弹窗不再按锚点重新定位
@@ -210,7 +218,7 @@ private:
     // 仅手动关闭（✕ / Esc）：点外部不关，新的翻译复用本弹窗
     bool keepOpen_ = false;
 
-    RECT rcClose_{}, rcLang_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{}, rcSwitch_{}, rcHandoff_{};
+    RECT rcClose_{}, rcLang_{}, rcSource_{}, rcListen_{}, rcCopy_{}, rcReplace_{}, rcRetry_{}, rcSwitch_{}, rcHandoff_{};
     HFONT fontHeader_ = nullptr, fontBody_ = nullptr, fontSmall_ = nullptr;
 
     int mouseHookId_ = 0, keyHookId_ = 0;

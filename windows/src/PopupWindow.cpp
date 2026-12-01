@@ -91,6 +91,8 @@ void PopupWindow::show(const std::wstring& original, Language target, RECT ancho
     followTail_ = true;
     layoutPending_ = false;
     target_ = target;
+    source_.reset();
+    onSourceChange = nullptr;
     showReplace_ = showReplace;
     mode_ = PopupMode::Translation;
     hover_ = Region::None;
@@ -212,6 +214,12 @@ void PopupWindow::setError(const std::wstring& error) {
 void PopupWindow::setTarget(Language target) {
     target_ = target;
     if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void PopupWindow::selectSource(Language source) {
+    if (!hwnd_ || !onSourceChange) return;
+    source_ = source;
+    if (auto callback = onSourceChange) callback(source);  // 先拷贝：回调可能重设成员
 }
 
 void PopupWindow::resetForRetranslate() {
@@ -510,6 +518,7 @@ void PopupWindow::layoutAndResize() {
     rcListen_ = {};
     rcSwitch_ = {};
     rcHandoff_ = {};
+    rcSource_ = {};
     if (!error_.empty() && onRetry) {
         rcCopy_ = rcReplace_ = RECT{};
         // 按钮宽度随文字（例如"以管理员身份重启"比"重试"长）
@@ -526,6 +535,11 @@ void PopupWindow::layoutAndResize() {
         rcRetry_ = {width - padX - retryW, btnY, width - padX, btnY + btnH};
         if (showSwitch())
             rcSwitch_ = {rcRetry_.left - px(10) - px(96), btnY, rcRetry_.left - px(10), btnY + btnH};
+        // 错误弹窗可改选源语言：占据左侧剩余宽度
+        if (onSourceChange) {
+            const LONG sourceRight = (showSwitch() ? rcSwitch_.left : rcRetry_.left) - px(12);
+            if (sourceRight - padX >= px(120)) rcSource_ = {padX, btnY, sourceRight, btnY + btnH};
+        }
     } else if (hasButtons) {
         rcRetry_ = {};
         int right = width - padX;
@@ -754,6 +768,11 @@ void PopupWindow::paint(HDC dc) {
         if (replaceVisible()) drawButton(rcReplace_, i18n::Text(L"Replace", L"替换"), true, hover_ == Region::Replace);
         if (showHandoff()) drawButton(rcHandoff_, i18n::Text(L"Hand off ▾", L"转交 ▾"), false, hover_ == Region::Handoff);
     }
+    if (!error_.empty() && onSourceChange && rcSource_.right > rcSource_.left) {
+        std::wstring label = source_ ? i18n::Text(L"Source: ", L"源语言：") + std::wstring(lang::DisplayName(*source_)) + L" ▾"
+                                     : std::wstring(i18n::Text(L"Source language… ▾", L"选择源语言… ▾"));
+        drawButton(rcSource_, label.c_str(), false, hover_ == Region::Source);
+    }
     if (!error_.empty() && onRetry)
         drawButton(rcRetry_, retryText(), true, hover_ == Region::Retry);
 }
@@ -765,6 +784,7 @@ const wchar_t* PopupWindow::retryText() const {
 PopupWindow::Region PopupWindow::hitTest(POINT pt) const {
     if (PtInRect(&rcClose_, pt)) return Region::Close;
     if (PtInRect(&rcLang_, pt)) return Region::Lang;
+    if (rcSource_.right > rcSource_.left && PtInRect(&rcSource_, pt)) return Region::Source;
     if (rcListen_.right > rcListen_.left && PtInRect(&rcListen_, pt)) return Region::Listen;
     if (rcCopy_.right > rcCopy_.left && PtInRect(&rcCopy_, pt)) return Region::Copy;
     if (replaceVisible() && rcReplace_.right > rcReplace_.left && PtInRect(&rcReplace_, pt)) return Region::Replace;
@@ -873,16 +893,17 @@ void PopupWindow::endResize() {
     SettingsWindow::refreshPopupSize();
 }
 
-void PopupWindow::showLangMenu() {
+void PopupWindow::showLangMenu(bool source) {
     HMENU menu = CreatePopupMenu();
     for (size_t i = 0; i < std::size(lang::All); ++i) {
         UINT flags = MF_STRING;
-        if (lang::All[i] == target_) flags |= MF_CHECKED;
+        if (source ? source_ == lang::All[i] : lang::All[i] == target_) flags |= MF_CHECKED;
         AppendMenuW(menu, flags, 100 + i, lang::DisplayName(lang::All[i]));
     }
     RECT wr{};
     GetWindowRect(hwnd_, &wr);
-    POINT at{wr.left + rcLang_.left, wr.top + rcLang_.bottom};
+    const RECT& trigger = source ? rcSource_ : rcLang_;
+    POINT at{wr.left + trigger.left, wr.top + trigger.bottom};
 
     // TrackPopupMenu 需要前台窗口才能正常关闭；记录并恢复原前台，
     // 保证 Replace 仍粘贴回目标应用。
@@ -901,7 +922,9 @@ void PopupWindow::showLangMenu() {
 
     if (cmd >= 100 && cmd < 100 + std::size(lang::All)) {
         Language chosen = lang::All[cmd - 100];
-        if (chosen != target_ && onRetarget) onRetarget(chosen);
+        if (source) {
+            selectSource(chosen);
+        } else if (chosen != target_ && onRetarget) onRetarget(chosen);
     }
 }
 
@@ -1035,7 +1058,8 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_LBUTTONDOWN: {
-        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};        if (const unsigned edge = edgeAt(pt)) {
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (const unsigned edge = edgeAt(pt)) {
             GetWindowRect(hwnd_, &resizeStartRect_);
             dragStartCursor_ = pt;
             ClientToScreen(hwnd_, &dragStartCursor_);
@@ -1052,6 +1076,9 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case Region::Lang:
             showLangMenu();
             return 0;
+        case Region::Source:
+            showLangMenu(true);
+            return 0;
         case Region::Copy:
             if (!display_.empty()) {
                 clipboard::SetText(display_);
@@ -1067,7 +1094,10 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             showHandoffMenu();
             return 0;
         case Region::Replace:
-            if (onReplace) onReplace();
+            // Keep the popup alive until the click is complete. Closing on
+            // mouse-down lets its mouse-up reach the editor during paste.
+            replacePressed_ = true;
+            SetCapture(hwnd_);
             return 0;
         case Region::Retry:
             // 先拷贝再调用：回调里可能重设 onRetry（弹窗复用 / 错误提示）
@@ -1095,20 +1125,32 @@ LRESULT PopupWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
     }
-    case WM_LBUTTONUP:
+    case WM_LBUTTONUP: {
+        const bool pressed = replacePressed_;
+        replacePressed_ = false;
         applyPendingDrag();  // 松手前先落到最后记下的位置
         if (dragging_) endDrag();
         endResize();
+        // Replace 在松手时才执行：按下就关弹窗的话，鼠标抬起会落到目标编辑框里干扰粘贴
+        const POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        const bool replace = pressed && hitTest(pt) == Region::Replace;
+        if (pressed && GetCapture() == hwnd_) ReleaseCapture();
+        if (replace)
+            if (auto callback = onReplace) callback();
         return 0;
+    }
     case kDragMouse:
         dragPosted_ = false;
         applyPendingDrag();
         return 0;
     case WM_CANCELMODE:
+        replacePressed_ = false;
         endDrag();
         endResize();
+        if (GetCapture() == hwnd_) ReleaseCapture();
         return 0;
     case WM_CAPTURECHANGED:
+        replacePressed_ = false;
         dragging_ = false;
         endResize();
         return 0;

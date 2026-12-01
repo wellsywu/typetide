@@ -180,7 +180,8 @@ std::string promptFor(const TranslationRequest& request, std::wstring* error) {
     }
     auto source = request.source ? request.source : lang::Detect(request.text);
     if (!source) {
-        *error = i18n::Text(L"Source language is unclear. Choose a fixed translation direction in Languages.", L"无法确定源语言。请在语言设置中选择固定翻译方向。");
+        *error = i18n::Text(L"Source language is unclear. Choose a source language below to translate again.",
+                            L"无法确定源语言。请在下方选择源语言后重新翻译。");
         return {};
     }
     std::string from = lang::PromptName(*source), to = lang::PromptName(request.target);

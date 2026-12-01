@@ -44,6 +44,7 @@ public:
     bool init(HINSTANCE inst);
     HWND hwnd() const { return hwnd_; }
     bool shortcutsRegistered() const { return shortcutsReady_; }
+    const std::wstring& shortcutIssue() const { return shortcutIssue_; }
 
     /// 根据开关 + 快捷键 + 划词设置重新装配触发（设置变化后调用）
     void applyEnabledState();
@@ -71,6 +72,8 @@ private:
         bool hasAnchor;
         std::wstring original;
         Language target;
+        std::optional<Language> source;
+        RewriteStyle style;
     };
     struct Direction {
         std::optional<Language> from;
@@ -101,6 +104,10 @@ private:
     void startExplainStream(const std::wstring& text, Language language);
     /// 发起流式请求（翻译 / 解释共用），结果经 WM_APP_TR_DELTA / WM_APP_TR_DONE 回主线程
     void startRequest(const TranslationRequest& req);
+    /// 改写预览 / 改写失败弹窗的回调（Replace / 改目标语言 / Retry / 改源语言）
+    void configureRewritePreview();
+    /// 弹窗可改选本次请求的源语言（错误状态下显示）
+    void configureSourceChange();
     void setupSelectionTrigger();
     bool foregroundAppSkipped() const;
     void showErrorPopup(const std::wstring& original, Language target, RECT anchor, const std::wstring& error);
@@ -144,7 +151,7 @@ private:
     void prepareReadText(const std::wstring& text);
     /// 单词且词典没有：让模型首行输出音标（内置翻译模型不支持）
     bool wantsModelPhonetic(TranslationTask task) const;
-    bool hotkeyWarningShown_ = false;
+    std::wstring shortcutIssue_;              // 快捷键注册问题（设置页「快捷键」内联显示）
     bool readShortcutRegistered_ = false;
     bool rewriteShortcutRegistered_ = false;
     bool speakShortcutRegistered_ = false;

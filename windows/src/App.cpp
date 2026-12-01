@@ -115,7 +115,7 @@ bool App::init(HINSTANCE inst) {
 
     // 首次启动：打开设置窗口，让用户立刻完成配置
     Settings& s = Settings::shared();
-    if (!s.hasCompletedFirstLaunch) {
+    if (!s.hasCompletedFirstLaunch || !shortcutIssue_.empty()) {
         openSettings();
     }
 
@@ -140,23 +140,22 @@ void App::applyEnabledState() {
     speakShortcutRegistered_ = false;
     explainShortcutRegistered_ = false;
     shortcutsReady_ = false;
+    shortcutIssue_.clear();
 
     const Settings& s = Settings::shared();
     if (!s.enabled) {
         speech::Service::shared().stop();
+        SettingsWindow::refreshShortcutStatus();
         return;
     }
 
     if (s.hasDuplicateShortcuts()) {
         diagnostics::Record("shortcutRegistration", "failure", {}, {}, "duplicate");
         applog::Warn("shortcut", "duplicate shortcuts; none registered");
-        if (!hotkeyWarningShown_) {
-            hotkeyWarningShown_ = true;
-            MessageBoxW(nullptr,
-                        i18n::Text(L"Translate, rewrite, explain and read aloud must use different shortcuts. Choose a different combination in Settings → Shortcuts.",
-                                   L"翻译、改写、解释和朗读必须使用不同的快捷键。请在“设置 → 快捷键”中选择其他组合。"),
-                        i18n::Text(L"TypeTide — duplicate shortcuts", L"TypeTide — 快捷键重复"), MB_OK | MB_ICONWARNING);
-        }
+        shortcutIssue_ = i18n::Text(L"Translate, rewrite, explain and read aloud use the same shortcut. Choose different combinations below.",
+                                    L"翻译、改写、解释和朗读用了相同的快捷键。请在下方选择不同的组合。");
+        SettingsWindow::refreshShortcutStatus();
+        setupSelectionTrigger();
         return;
     }
 
@@ -173,7 +172,6 @@ void App::applyEnabledState() {
         {kExplainHotkeyId, s.explainShortcut, i18n::Text(L"Explain term", L"解释词语"), explainShortcutRegistered_},
     };
     bool anyConfigured = false, allRegistered = true;
-    std::wstring unavailable;
     for (Slot& slot : slots) {
         if (!slot.hotkey.isConfigured()) {
             slot.registered = true;
@@ -183,24 +181,22 @@ void App::applyEnabledState() {
         slot.registered = RegisterHotKey(hwnd_, slot.id, slot.hotkey.modifiers | MOD_NOREPEAT,
                                          slot.hotkey.vk) != FALSE;
         if (!slot.registered) {
+            const DWORD error = GetLastError();
             applog::Warn("shortcut", "RegisterHotKey failed id=%d combo=%s error=%lu", slot.id,
-                         util::Narrow(slot.hotkey.displayString()).c_str(), GetLastError());
+                         util::Narrow(slot.hotkey.displayString()).c_str(), error);
             allRegistered = false;
-            if (!unavailable.empty()) unavailable += L"\n";
-            unavailable += std::wstring(slot.label) + L": " + slot.hotkey.displayString();
+            if (!shortcutIssue_.empty()) shortcutIssue_ += L"\n";
+            shortcutIssue_ += std::wstring(slot.label) + L": " + slot.hotkey.displayString();
+            shortcutIssue_ += error == ERROR_HOTKEY_ALREADY_REGISTERED
+                ? std::wstring(i18n::Text(L" is in use by another application.", L" 已被其他应用占用。"))
+                : std::wstring(i18n::Text(L" could not register (Windows error ", L" 注册失败（Windows 错误 ")) +
+                      std::to_wstring(error) + i18n::Text(L").", L"）。");
         }
     }
     shortcutsReady_ = anyConfigured && allRegistered;
     diagnostics::Record("shortcutRegistration", shortcutsReady_ ? "success" : "failure",
                         {}, {}, shortcutsReady_ ? "" : (!anyConfigured ? "notConfigured" : "unavailable"));
-    if (!allRegistered && !hotkeyWarningShown_) {
-        hotkeyWarningShown_ = true;
-        std::wstring message = i18n::Text(L"These shortcuts could not be registered:\n\n", L"无法注册以下快捷键：\n\n") + unavailable +
-                               i18n::Text(L"\n\nChoose different shortcuts in Settings → Shortcuts.", L"\n\n请在“设置 → 快捷键”中选择其他组合。");
-        MessageBoxW(nullptr, message.c_str(),
-                    i18n::Text(L"TypeTide — shortcut unavailable", L"TypeTide — 快捷键不可用"), MB_OK | MB_ICONWARNING);
-    }
-    if (allRegistered) hotkeyWarningShown_ = false;
+    SettingsWindow::refreshShortcutStatus();
 
     setupSelectionTrigger();
 }
@@ -224,7 +220,7 @@ void App::setupSelectionTrigger() {
 }
 
 void App::openSettings() {
-    SettingsWindow::open(hwnd_);
+    SettingsWindow::open(hwnd_, !shortcutIssue_.empty());
 }
 
 void App::quit() {
@@ -387,6 +383,7 @@ bool App::wantsModelPhonetic(TranslationTask task) const {
 void App::configureReadTranslation() {
     PopupWindow& popup = PopupWindow::shared();
     popup.setMode(PopupMode::Translation);
+    configureSourceChange();
     popup.setReadingOptions(currentPhonetic_, wantsModelPhonetic(TranslationTask::Translate),
                             currentStyle_ == RewriteStyle::Readable);
     popup.onShowTranslation = nullptr;
@@ -431,6 +428,22 @@ void App::configureReadTranslation() {
     };
 }
 
+/// 错误弹窗里可改选本次请求的源语言（不写回设置），选定后重新翻译
+void App::configureSourceChange() {
+    PopupWindow& popup = PopupWindow::shared();
+    popup.setSource(currentSource_);
+    popup.onSourceChange = [this](Language source) {
+        // 只改本次请求的源语言，不写回设置
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+        currentSource_ = source;
+        PopupWindow& p = PopupWindow::shared();
+        p.setSource(source);
+        p.resetForRetranslate();
+        startStream(currentText_, source, p.target(), currentStyle_);
+    };
+}
+
 void App::configureExplanation(std::function<void()> backToTranslation) {
     PopupWindow& popup = PopupWindow::shared();
     const Settings& s = Settings::shared();
@@ -447,6 +460,7 @@ void App::configureExplanation(std::function<void()> backToTranslation) {
     popup.resetForRetranslate();
     popup.onExplain = nullptr;
     popup.onReplace = nullptr;
+    popup.onSourceChange = nullptr;
     popup.onShowTranslation = std::move(backToTranslation);
     popup.onRetarget = [this](Language newLanguage) {
         translator::Cancel(currentReq_);
@@ -705,33 +719,7 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
         speech::Service::shared().stop();
         PopupWindow& popup = PopupWindow::shared();
         popup.show(cap->text, dir.to, anchor, /*showReplace=*/true);
-        popup.onExplain = nullptr;  // 改写预览不提供解释
-        popup.onShowTranslation = nullptr;
-        popup.onReplace = [this] {
-            std::wstring t = PopupWindow::shared().replaceText();
-            if (util::Trim(t).empty()) return;
-            bool selectAll = currentReplaceSelectAll_;
-            PopupWindow::shared().close();
-            replacer::ReplaceAsync(std::move(t), selectAll);
-        };
-        popup.onRetarget = [this](Language newTarget) {
-            translator::Cancel(currentReq_);
-            stopPopupSpeech();
-            PopupWindow& p = PopupWindow::shared();
-            p.setTarget(newTarget);
-            p.resetForRetranslate();
-            startStream(currentText_, currentSource_, newTarget, currentStyle_);
-        };
-        popup.onRetry = [this] {
-            PopupWindow& p = PopupWindow::shared();
-            p.resetForRetranslate();
-            startStream(currentText_, currentSource_, p.target(), currentStyle_);
-        };
-        popup.onSpeak = [this] { speakPopupTranslation(true); };
-        popup.onClosed = [this] {
-            translator::Cancel(currentReq_);
-            stopPopupSpeech();
-        };
+        configureRewritePreview();
 
         startStream(cap->text, dir.from, dir.to, s.rewriteStyle);
     } else {
@@ -751,7 +739,7 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
                 std::lock_guard lock(state->mutex);
                 state->result += delta;
             },
-            [hwnd, state, c, d](uint64_t, bool ok, const std::wstring& error) {
+            [hwnd, state, c, d, style](uint64_t, bool ok, const std::wstring& error) {
                 std::lock_guard lock(state->mutex);
                 std::wstring cleaned = util::Trim(state->result);
                 const bool emptyResponse = ok && cleaned.empty();
@@ -764,10 +752,44 @@ void App::proceedRewrite(const capture::Capture& capIn, std::optional<Language> 
                     true,
                     c.text,
                     d.to,
+                    d.from,
+                    style,
                 };
                 if (!PostMessageW(hwnd, WM_APP_REWRITE_DONE, 0, (LPARAM)msg)) delete msg;
             });
     }
+}
+
+void App::configureRewritePreview() {
+    PopupWindow& popup = PopupWindow::shared();
+    popup.onExplain = nullptr;  // 改写预览不提供解释
+    popup.onShowTranslation = nullptr;
+    popup.onReplace = [this] {
+        std::wstring t = PopupWindow::shared().replaceText();
+        if (util::Trim(t).empty()) return;
+        bool selectAll = currentReplaceSelectAll_;
+        PopupWindow::shared().close();
+        replacer::ReplaceAsync(std::move(t), selectAll);
+    };
+    popup.onRetarget = [this](Language newTarget) {
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+        PopupWindow& p = PopupWindow::shared();
+        p.setTarget(newTarget);
+        p.resetForRetranslate();
+        startStream(currentText_, currentSource_, newTarget, currentStyle_);
+    };
+    popup.onRetry = [this] {
+        PopupWindow& p = PopupWindow::shared();
+        p.resetForRetranslate();
+        startStream(currentText_, currentSource_, p.target(), currentStyle_);
+    };
+    popup.onSpeak = [this] { speakPopupTranslation(true); };
+    popup.onClosed = [this] {
+        translator::Cancel(currentReq_);
+        stopPopupSpeech();
+    };
+    configureSourceChange();
 }
 
 // ---------- 名词解释 ----------
@@ -1080,8 +1102,19 @@ LRESULT App::handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (!r->ok) applog::Warn("rewrite", "failed: %s", clip(r->error).c_str());
         if (r->ok)
             replacer::ReplaceAsync(std::move(r->text), r->isWholeField);
-        else
-            showErrorPopup(r->original, r->target, r->anchor, r->error);
+        else {
+            currentText_ = r->original;
+            currentSource_ = r->source;
+            currentStyle_ = r->style;
+            currentReplaceSelectAll_ = r->isWholeField;
+            currentSingleWord_ = false;
+            currentPhonetic_.clear();
+            speech::Service::shared().stop();
+            auto& popup = PopupWindow::shared();
+            popup.show(r->original, r->target, r->anchor, true);
+            configureRewritePreview();
+            popup.setError(r->error);
+        }
         delete r;
         return 0;
     }

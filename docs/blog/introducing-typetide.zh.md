@@ -20,7 +20,7 @@
 
 不想碰键盘？打开选区旁边的浮动小图标，或者干脆开 **自动翻译**——你一选中，浮窗就出现。
 
-![划词翻译：译文流式显示在选区上方](../screenshots/translate.gif)
+![翻译触发方式与预览设置](../screenshots/behavior.png)
 
 这是最日常的场景：代码注释里的一个生词、PDF 里的一段话、一条聊天消息——不离开当前 App 就读懂它。
 
@@ -28,7 +28,7 @@
 
 这是大多数翻译工具忽略的部分。用你的 **母语** 打字，按下 <kbd>⌥</kbd><kbd>R</kbd>，输入框里的文字就会 **就地被改写** 成目标语言——直接可发。没有浮窗要去复制，没有来回搬运。
 
-![就地改写：中文打字，按快捷键后原地变成英文](../screenshots/rewrite.gif)
+![读写快捷键设置](../screenshots/shortcuts.png)
 
 TypeTide 用"粘贴"的方式写回结果，所以 App 原生的 **撤销** 依然有效——一次 <kbd>⌘</kbd><kbd>Z</kbd> 就能把原文找回来。想发之前先看一眼？在设置里打开改写 **预览**，确认后再发。
 
@@ -36,11 +36,12 @@ TypeTide 用"粘贴"的方式写回结果，所以 App 原生的 **撤销** 依�
 
 ## 二、本地优先，或自带模型
 
-Apple Silicon Mac 默认使用内置离线模型，也可以选择其他后端：
+Apple Silicon Mac 和 Windows 默认使用内置离线模型，Ollama 与 API 都是可选后端：
 
 - **内置离线模型（Apple Silicon Mac）** —— 下载约 2.22 GB 的 TranslateGemma 4B 后即可离线翻译，无需账号、API Key、Ollama 或 Python。下载可暂停并在重启后续传，显示速度与预计剩余时间，校验文件后才会使用；安装期间预留约 4.5 GB 空间。支持忠实翻译与原位替换；超过 2K 输入 token 的长文本需要分段。
-- **Ollama（本地）** —— 在自己机器上跑 `qwen2.5:3b` 这样的模型。数据不出本机，在飞机上也能用，也没有按 token 计费。如果你配置的模型没装，TypeTide 会自动挑一个已装的。
-- **OpenAI 兼容（云端）** —— 指向任意 `/chat/completions` 接口，填好 base URL、key 和模型名即可。想要极致速度或前沿模型时很合适。
+- **内置离线模型（Windows）** —— 安装包和便携版包含 CPU 推理运行时，下载约 2.49 GB 的 TranslateGemma GGUF 模型后即可离线翻译，无需另装 Ollama 或填写 API Key。支持忠实翻译与原位替换。
+- **Ollama（可选，本地）** —— 在自己机器上跑 `qwen2.5:3b` 这样的模型。数据不出本机，在飞机上也能用，也没有按 token 计费。如果你配置的模型没装，TypeTide 会自动挑一个已装的。
+- **OpenAI 兼容（可选）** —— 指向任意 `/chat/completions` 接口，填好 base URL、key 和模型名即可。翻译文字会发往配置的服务地址。
 
 各后端都是 **逐 token 流式** 输出，所以译文是边生成边出现的。
 
@@ -68,7 +69,7 @@ Apple Silicon Mac 默认使用内置离线模型，也可以选择其他后端�
 | **随意（Casual）** | 聊天里自然口语化的表达 |
 | **润色（Polished）** | 在保留原意的前提下，让它读起来像母语者写的 |
 
-支持检测与翻译的，是全球使用人数最多的十种语言：英语、中文、印地语、西班牙语、法语、阿拉伯语、孟加拉语、俄语、葡萄牙语、印尼语。设置一次母语和目标语言，读的方向会自动检测。
+支持检测与翻译的，是十一种语言：英语、中文、印地语、西班牙语、法语、阿拉伯语、孟加拉语、俄语、葡萄牙语、印尼语和越南语。设置一次母语和目标语言，读的方向会自动检测。
 
 ---
 
@@ -81,8 +82,8 @@ Apple Silicon Mac 默认使用内置离线模型，也可以选择其他后端�
 
 ## 六、三步上手
 
-1. **安装。** 从 [Releases](https://github.com/everettjf/typetide/releases) 下载最新的 `.dmg`，拖进 Applications。
-2. **选后端。** Apple Silicon Mac 保留 **Built-in (Offline)** 并下载模型；Intel Mac 使用 Ollama 或自己的 OpenAI 兼容接口。
+1. **安装。** 从[官方下载页](https://atomsprout.com/typetide/#top)下载 macOS DMG、Windows 安装包或便携版。macOS 也可运行 `brew install --cask everettjf/tap/typetide`。
+2. **选后端。** Apple Silicon Mac 和 Windows 保留 **Built-in (Offline)** 并下载各自的模型；Intel Mac 使用 Ollama 或自己的 OpenAI 兼容接口。
 3. **授予辅助功能权限。** 在 **系统设置 → 隐私与安全性 → 辅助功能** 里允许 TypeTide（这是它能读取选区、替换文字的前提）。然后：选中文字 → <kbd>⌥</kbd><kbd>D</kbd>，或打字 → <kbd>⌥</kbd><kbd>R</kbd>。
 
 快捷键、触发方式、风格、语言——全都可以在设置里调。
@@ -97,4 +98,4 @@ Apple Silicon Mac 默认使用内置离线模型，也可以选择其他后端�
 
 ---
 
-*TypeTide · 面向 macOS 26+ 的系统级 AI 翻译与就地改写。[官网](https://xnu.app/typetide/) · [GitHub](https://github.com/everettjf/typetide) · [English version](introducing-typetide.md)*
+*TypeTide · 面向 macOS 26+ 的系统级 AI 翻译与就地改写。[官网](https://atomsprout.com/typetide/) · [GitHub](https://github.com/everettjf/typetide) · [English version](introducing-typetide.md)*

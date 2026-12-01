@@ -54,16 +54,26 @@ LRESULT CALLBACK ownerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 /// 工作线程主体：设置延迟渲染剪贴板 → 合成粘贴 → 等目标取数据 → 还原剪贴板
 void replaceWorker(const std::wstring& text, bool selectAll) {
     DWORD started = GetTickCount();
-    clipboard::Snapshot saved = clipboard::Take();
-
-    // Replace can be started by the popup's WM_LBUTTONDOWN handler.  Do not
-    // inject Ctrl+V until that physical click has completed: otherwise the
-    // foreground editor can process the tail of the click between the Ctrl
-    // and V events, leaving a literal "v" behind on some controls.
-    DWORD mouseDeadline = GetTickCount() + 250;
-    while ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) && GetTickCount() < mouseDeadline)
+    // Wait for the triggering gesture to finish. With a fast/cached result,
+    // Ctrl+Shift+R can still be held when paste starts; its later key-up
+    // events can interfere with the synthetic Ctrl+V.
+    auto gestureHeld = [] {
+        const int keys[] = {VK_LBUTTON, VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN};
+        for (int key : keys)
+            if (GetAsyncKeyState(key) & 0x8000) return true;
+        return false;
+    };
+    DWORD mouseDeadline = GetTickCount() + 2000;
+    while (gestureHeld()) {
+        if (GetTickCount() >= mouseDeadline) {
+            diagnostics::Record("replacement", "failure", {}, {}, "triggerStillPressed",
+                                -1, (int)(GetTickCount() - started), (int)text.size());
+            return;
+        }
         Sleep(5);
+    }
     Sleep(20);
+    clipboard::Snapshot saved = clipboard::Take();
 
     static bool registered = [] {
         WNDCLASSW wc{};

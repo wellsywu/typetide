@@ -31,6 +31,7 @@ enum SpeechVoiceSelector {
         case .russian: return "ru-RU"
         case .portuguese: return "pt-BR"
         case .indonesian: return "id-ID"
+        case .vietnamese: return "vi-VN"
         }
     }
 
@@ -74,6 +75,7 @@ enum SpeechVoiceSelector {
         case .russian: return "Привет! Так TypeTide читает по-русски."
         case .portuguese: return "Olá! É assim que o TypeTide lê em português."
         case .indonesian: return "Halo! Beginilah TypeTide membaca bahasa Indonesia."
+        case .vietnamese: return "Xin chào! Đây là cách TypeTide đọc tiếng Việt."
         }
     }
 

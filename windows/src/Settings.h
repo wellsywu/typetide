@@ -71,6 +71,11 @@ struct Hotkey {
     bool operator==(const Hotkey&) const = default;
 };
 
+inline constexpr Hotkey kDefaultReadShortcut{MOD_ALT, 'D'};
+inline constexpr Hotkey kDefaultRewriteShortcut{MOD_CONTROL | MOD_SHIFT, 'R'};
+inline constexpr Hotkey kDefaultSpeakShortcut{MOD_ALT, 'S'};
+inline constexpr Hotkey kDefaultExplainShortcut{MOD_ALT, 'E'};
+
 struct Settings {
     std::string uiLanguage = "system"; // system / en / zh-CN; independent of translation languages
     bool enabled = true;
@@ -93,12 +98,12 @@ struct Settings {
     TranslationDirection rewriteDirection = TranslationDirection::Auto;
 
     // 快捷键
-    Hotkey readShortcut{MOD_ALT, 'D'};
-    Hotkey rewriteShortcut{MOD_ALT, 'R'};
+    Hotkey readShortcut = kDefaultReadShortcut;
+    Hotkey rewriteShortcut = kDefaultRewriteShortcut;
     ShortcutAction readShortcutAction = ShortcutAction::SmartPopup;
     ShortcutAction rewriteShortcutAction = ShortcutAction::SmartReplace;
-    Hotkey speakShortcut{MOD_ALT, 'S'};  // 朗读选中文字（再按一次停止）
-    Hotkey explainShortcut{MOD_ALT, 'E'};  // 名词解释
+    Hotkey speakShortcut = kDefaultSpeakShortcut;      // 朗读选中文字（再按一次停止）
+    Hotkey explainShortcut = kDefaultExplainShortcut;  // 名词解释
 
     // 行为
     SelectionTrigger selectionTrigger = SelectionTrigger::None;

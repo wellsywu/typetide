@@ -22,6 +22,7 @@ const wchar_t* PreferredLocale(Language l) {
     case Language::Russian: return L"ru-RU";
     case Language::Portuguese: return L"pt-BR";
     case Language::Indonesian: return L"id-ID";
+    case Language::Vietnamese: return L"vi-VN";
     }
     return L"en-US";
 }
@@ -100,6 +101,7 @@ const wchar_t* SampleText(Language l) {
     case Language::Russian: return L"Привет! Так TypeTide читает по-русски.";
     case Language::Portuguese: return L"Olá! É assim que o TypeTide lê em português.";
     case Language::Indonesian: return L"Halo! Beginilah TypeTide membaca bahasa Indonesia.";
+    case Language::Vietnamese: return L"Xin chào! Đây là cách TypeTide đọc tiếng Việt.";
     }
     return L"Hello!";
 }

@@ -110,7 +110,7 @@ enum CtrlId : int {
     kHkSpeakLabel, kHkSpeak, kSpeakWin, kHkSpeakClear,
     kHkExplainLabel, kHkExplain, kExplainWin, kHkExplainClear,
     kReadActionLabel, kReadAction, kRewriteActionLabel, kRewriteAction,
-    kHkRestoreDefaults, kHkVerify, kHkNote,
+    kHkRestoreDefaults, kHkVerify, kHkNote, kHkStatus,
     // Selection / Translation style / Speech / Popup
     kTriggerLabel, kTrigger, kTriggerHint, kPreview,
     kReadStyleLabel, kReadStyle, kRewriteStyleLabel, kRewriteStyle,
@@ -1783,6 +1783,21 @@ void buildLanguagePage(const Settings& s) {
 }
 
 /// 「快捷键」页：控件布局 + 按设置填值。标签较长，本页控件列从 x+195 开始
+/// 快捷键页底部的注册状态：停用 / 冲突或被占用 / 就绪 / 未设置
+std::wstring shortcutStatusText() {
+    const App& app = App::shared();
+    if (!Settings::shared().enabled)
+        return i18n::Text(L"TypeTide is disabled. Enable it to register shortcuts.",
+                          L"TypeTide 已停用。启用后才会注册快捷键。");
+    if (!app.shortcutIssue().empty())
+        return app.shortcutIssue() + i18n::Text(L"\nChoose another combination, then click Verify shortcuts to retry.",
+                                                L"\n请换一个组合，然后点击「验证快捷键」重试。");
+    if (app.shortcutsRegistered())
+        return i18n::Text(L"Every configured shortcut is registered and ready.", L"所有已配置的快捷键均已注册，可以使用。");
+    return i18n::Text(L"Set at least one shortcut to use TypeTide from the keyboard.",
+                      L"请至少设置一个快捷键，才能用键盘触发 TypeTide。");
+}
+
 void buildShortcutsPage(const Settings& s) {
     using namespace layout;
     {
@@ -1815,6 +1830,8 @@ void buildShortcutsPage(const Settings& s) {
         b.next(40);
         b.hint(i18n::Text(L"Changes apply immediately. Keep at least one shortcut; configured shortcuts must be different. Press the read-aloud shortcut again to stop.", L"更改立即生效。请至少保留一个快捷键，各快捷键不能重复。再次按下朗读快捷键可停止。"),
                kHkNote);
+        // 快捷键注册结果（冲突 / 被占用 / 就绪）内联显示，不再弹对话框
+        b.hint(shortcutStatusText().c_str(), kHkStatus, kX, L"1\n2\n3\n4\n5");
     }
     SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
     SendMessageW(ctrl(kHkRewrite), HKM_SETHOTKEY, hotkeyToControl(s.rewriteShortcut), 0);
@@ -1982,14 +1999,14 @@ void buildAboutPage() {
     using namespace layout;
     {
         PageBuilder b{g.pages[kPageAbout]};
-        b.add(makeLabel(L"TypeTide " TYPETIDE_VERSION_STRING, kX, b.y, 300, kAboutTitle, true));
+        b.add(makeLabel(L"TypeTide " TYPETIDE_VERSION_STRING L" (build " TYPETIDE_BUILD_STRING L")", kX, b.y, 300, kAboutTitle, true));
         b.next(28);
         b.hint(i18n::Text(L"System-wide AI translation & inline rewrite for Windows.\nPrivate local models or secure OpenAI-compatible cloud APIs.", L"Windows 全局 AI 翻译与原位改写。\n支持私密本地模型和兼容 OpenAI 的安全云端 API。"),
                kAboutDesc);
         b.next(6);
         b.add(make(L"SysLink",
-                   i18n::Text(L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   <a href=\"https://xnu.app/TypeTide/\">Website</a>   ·   <a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>",
-                              L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   <a href=\"https://xnu.app/TypeTide/\">官方网站</a>   ·   <a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>"),
+                   i18n::Text(L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   <a href=\"https://atomsprout.com/typetide/\">Website</a>   ·   <a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>",
+                              L"<a href=\"https://github.com/everettjf/typetide\">GitHub</a>   ·   <a href=\"https://atomsprout.com/typetide/\">官方网站</a>   ·   <a href=\"https://discord.gg/eGzEaP6TzR\">Discord</a>"),
                    WS_TABSTOP, kX, b.y, kW, 22, kAboutLinks));
     }
 }
@@ -2293,7 +2310,15 @@ void onCommand(int id, int code) {
                     auto* payload = new BuiltInProgress{fraction, status, done};
                     if (!PostMessageW(target, kMsgBuiltInProgress, 0, (LPARAM)payload)) delete payload;
                 };
+                ULONGLONG lastProgressTick = 0;
+                std::wstring lastProgressStatus;
                 bool ok = builtin::Download(*cancel, [&](double fraction, const std::wstring& status) {
+                    // Network reads can arrive thousands of times per second.
+                    // Limit queued UI updates, but show each new phase immediately.
+                    const ULONGLONG now = GetTickCount64();
+                    if (status == lastProgressStatus && now - lastProgressTick < 200) return;
+                    lastProgressTick = now;
+                    lastProgressStatus = status;
                     send(fraction, status, false);
                 }, &error);
                 send(ok ? 1.0 : 0.0, ok ? i18n::Text(L"Model ready for offline translation", L"模型已就绪，可离线翻译") : error, true);
@@ -2582,10 +2607,10 @@ void onCommand(int id, int code) {
         s.rewriteShortcutAction = (ShortcutAction)SendMessageW(ctrl(kRewriteAction), CB_GETCURSEL, 0, 0);
         break;
     case kHkRestoreDefaults:
-        s.readShortcut = {MOD_ALT, 'D'};
-        s.rewriteShortcut = {MOD_ALT, 'R'};
-        s.speakShortcut = {MOD_ALT, 'S'};
-        s.explainShortcut = {MOD_ALT, 'E'};
+        s.readShortcut = kDefaultReadShortcut;
+        s.rewriteShortcut = kDefaultRewriteShortcut;
+        s.speakShortcut = kDefaultSpeakShortcut;
+        s.explainShortcut = kDefaultExplainShortcut;
         s.readShortcutAction = ShortcutAction::SmartPopup;
         s.rewriteShortcutAction = ShortcutAction::SmartReplace;
         SendMessageW(ctrl(kHkRead), HKM_SETHOTKEY, hotkeyToControl(s.readShortcut), 0);
@@ -2605,14 +2630,7 @@ void onCommand(int id, int code) {
         applyToApp();
         g.shortcutsReady = App::shared().shortcutsRegistered();
         updateFirstRunCompletion();
-        MessageBoxW(g.hwnd,
-                    g.shortcutsReady ? i18n::Text(L"Every configured shortcut is registered and ready.", L"所有已配置的快捷键均已注册，可以使用。")
-                                     : (!s.readShortcut.isConfigured() && !s.rewriteShortcut.isConfigured() &&
-                                        !s.speakShortcut.isConfigured() && !s.explainShortcut.isConfigured()
-                                        ? i18n::Text(L"Set at least one shortcut so TypeTide can be triggered from the keyboard.", L"请至少设置一个快捷键，以便通过键盘触发 TypeTide。")
-                                        : i18n::Text(L"One or more shortcuts are unavailable. Choose a different combination.", L"部分快捷键不可用，请选择其他组合。")),
-                    i18n::Text(L"TypeTide — shortcut verification", L"TypeTide — 快捷键验证"),
-                    MB_OK | (g.shortcutsReady ? MB_ICONINFORMATION : MB_ICONWARNING));
+        SettingsWindow::refreshShortcutStatus();
         save = false;
         break;
 
@@ -2847,7 +2865,10 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (g.hwnd && ctrl(kBuiltInStatus)) {
             std::wstring status = progress->status;
             if (!progress->done) status += L" " + std::to_wstring(int(progress->fraction * 100)) + L"%";
-            SetWindowTextW(ctrl(kBuiltInStatus), status.c_str());
+            // WM_SETTEXT repaints a STATIC even when the text is unchanged.
+            // Keep the label stable between visible percentage changes.
+            if (editText(ctrl(kBuiltInStatus)) != status)
+                SetWindowTextW(ctrl(kBuiltInStatus), status.c_str());
             if (progress->done) {
                 updateBuiltInStatus();
                 if (!builtin::Installed()) SetWindowTextW(ctrl(kBuiltInStatus), status.c_str());
@@ -3010,7 +3031,74 @@ void openExplainPage(HWND appWindow) {
     showPage(kPageExplain);
 }
 
-void open(HWND appWindow) {
+bool testNavigationIconColors(bool dark, UINT dpi) {
+    const bool previousDark = g.dark;
+    const bool previousHighContrast = g.highContrast;
+    const UINT previousDpi = g.dpi;
+    g.dark = dark;
+    g.highContrast = false;
+    g.dpi = dpi;
+    const COLORREF expected = textColor();
+    HIMAGELIST images = createTabImages(expected);
+    const int size = px(16);
+    g.dark = previousDark;
+    g.highContrast = previousHighContrast;
+    g.dpi = previousDpi;
+    if (!images) return false;
+    HDC dc = CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* pixels = nullptr;
+    HBITMAP bitmap = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0) : nullptr;
+    if (!dc || !bitmap) {
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+        ImageList_Destroy(images);
+        return false;
+    }
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    bool ok = ImageList_GetImageCount(images) == kPageCount;
+    // 普通 / 选中两种底色、深浅两套主题都画一遍：只测品红底分不清"透明"和"漏出色块"
+    const COLORREF backgrounds[] = {RGB(0x19, 0x19, 0x1B), RGB(0x3A, 0x31, 0x59),
+                                   RGB(0xF0, 0xEF, 0xF5), RGB(0xE4, 0xDF, 0xFF)};
+    for (COLORREF backgroundColor : backgrounds) {
+        HBRUSH background = CreateSolidBrush(backgroundColor);
+        for (int i = 0; i < kPageCount && ok; ++i) {
+            RECT rc{0, 0, size, size};
+            FillRect(dc, &rc, background);
+            ok = ImageList_Draw(images, i, dc, 0, 0, ILD_TRANSPARENT) != FALSE;
+            int strokes = 0;
+            for (int y = 0; y < size; ++y) {
+                for (int x = 0; x < size; ++x) {
+                    const COLORREF color = GetPixel(dc, x, y);
+                    if (color == backgroundColor) continue;
+                    ++strokes;
+                    if (color != expected) ok = false;
+                }
+            }
+            if (!strokes || GetPixel(dc, 0, 0) != backgroundColor) ok = false;
+        }
+        DeleteObject(background);
+    }
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    ImageList_Destroy(images);
+    return ok;
+}
+
+void refreshShortcutStatus() {
+    if (!g.hwnd || !ctrl(kHkStatus)) return;
+    g.shortcutsReady = App::shared().shortcutsRegistered();
+    const std::wstring status = shortcutStatusText();
+    if (editText(ctrl(kHkStatus)) != status) SetWindowTextW(ctrl(kHkStatus), status.c_str());
+}
+
+void open(HWND appWindow, bool showShortcuts) {
     if (g.hwnd) {
         if (appWindow) g.appWindow = appWindow;
         if (!IsWindowVisible(g.hwnd)) {
@@ -3018,6 +3106,11 @@ void open(HWND appWindow) {
             showPainted(SW_SHOWNORMAL);
         } else {
             ShowWindow(g.hwnd, SW_SHOWNORMAL);  // 已显示（可能最小化）：还原即可
+        }
+        refreshShortcutStatus();
+        if (showShortcuts) {
+            SendMessageW(ctrl(kTab), LB_SETCURSEL, kPageShortcuts, 0);
+            showPage(kPageShortcuts);
         }
         SetForegroundWindow(g.hwnd);
         return;
@@ -3101,8 +3194,11 @@ void open(HWND appWindow) {
     g.currentPage = 0;
     g.scrollY = 0;
     applyTheme(g.hwnd);
-    showPage(0);
+    const int initialPage = showShortcuts ? kPageShortcuts : 0;
+    SendMessageW(ctrl(kTab), LB_SETCURSEL, initialPage, 0);
+    showPage(initialPage);
     g.loading = false;
+    refreshShortcutStatus();
 
     // 异步填充 Ollama 模型下拉框
     fetchOllamaModelsAsync();

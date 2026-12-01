@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TypeTide VERSION 0.1.16 LANGUAGES CXX)
+project(TypeTide VERSION 0.1.22 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,7 @@ set_source_files_properties(src/TypeTide.rc PROPERTIES
 target_compile_definitions(TypeTide PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
     TYPETIDE_VERSION_STRING="${PROJECT_VERSION}"
+    TYPETIDE_BUILD_STRING="2"
     TYPETIDE_CONTRACTS_PATH="${CMAKE_SOURCE_DIR}/../contracts/translation-contracts.json"
 )
 
